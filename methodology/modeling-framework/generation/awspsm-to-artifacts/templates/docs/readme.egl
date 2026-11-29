@@ -29,6 +29,44 @@ then source `scripts/emulator-env.sh` before `make test` or local SAM commands. 
 - `docs` contains generated architecture, operations, deployment, security, and runbook documentation.
 - `generated` contains traceability and generation reports.
 
+[% if (AWSPSMSTORAGE!DynamoDbTable.all.notEmpty()) { %]
+## DynamoDB conditional updates
+
+Call `ConditionalUpdateItem` from developer-owned code under `services/<service>/internal`.
+Initialize the adapter with `runtime.NewDynamoDBRuntime(ctx)` and pass the table name and key
+used by your application. Supply both expressions explicitly, with one set of bindings for the
+placeholders in both. DynamoDB checks the condition and applies the update atomically. The
+call uses the existing `dynamodb:UpdateItem` permission on the table.
+
+```go
+import (
+    "context"
+
+    "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+    "[%= emitCtx.goModulePath() %]/platform/runtime"
+)
+
+// reserve returns false with no error when the slot is no longer available.
+func reserve(ctx context.Context, db *runtime.DynamoDBRuntime, table, slotID, reservationID string) (bool, error) {
+    err := db.ConditionalUpdateItem(ctx, table,
+        map[string]types.AttributeValue{"slotId": &types.AttributeValueMemberS{Value: slotID}},
+        "SET #status = :reserved, reservationId = :reservationId",
+        "#status = :available",
+        map[string]string{"#status": "status"},
+        map[string]types.AttributeValue{
+            ":available":     &types.AttributeValueMemberS{Value: "available"},
+            ":reserved":      &types.AttributeValueMemberS{Value: "reserved"},
+            ":reservationId": &types.AttributeValueMemberS{Value: reservationID},
+        },
+    )
+    if runtime.IsConditionalCheckFailed(err) {
+        return false, nil
+    }
+    return err == nil, err
+}
+```
+[% } %]
+
 [% if (AWSPSMSTORAGE!RdsDbCluster.all.notEmpty()) { %]
 ## Relational storage
 

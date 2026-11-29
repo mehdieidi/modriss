@@ -75,10 +75,21 @@ func (runtime *DynamoDBRuntime) GetItem(ctx context.Context, table string, key m
 
 // UpdateItem applies an application-supplied update expression and bindings.
 func (runtime *DynamoDBRuntime) UpdateItem(ctx context.Context, table string, key map[string]types.AttributeValue, expression string, names map[string]string, values map[string]types.AttributeValue) error {
+	return runtime.updateItem(ctx, table, key, expression, nil, names, values)
+}
+
+// ConditionalUpdateItem applies the update only if DynamoDB finds the condition true.
+// Both expressions use the same attribute name and value bindings.
+func (runtime *DynamoDBRuntime) ConditionalUpdateItem(ctx context.Context, table string, key map[string]types.AttributeValue, expression string, condition string, names map[string]string, values map[string]types.AttributeValue) error {
+	return runtime.updateItem(ctx, table, key, expression, aws.String(condition), names, values)
+}
+
+func (runtime *DynamoDBRuntime) updateItem(ctx context.Context, table string, key map[string]types.AttributeValue, expression string, condition *string, names map[string]string, values map[string]types.AttributeValue) error {
 	_, err := runtime.client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:                 aws.String(table),
 		Key:                       key,
 		UpdateExpression:          aws.String(expression),
+		ConditionExpression:       condition,
 		ExpressionAttributeNames:  names,
 		ExpressionAttributeValues: values,
 	})
@@ -97,8 +108,7 @@ func (runtime *DynamoDBRuntime) ScanPage(ctx context.Context, table string, star
 	return DynamoDBScanPage{Items: result.Items, LastEvaluatedKey: result.LastEvaluatedKey}, nil
 }
 
-// IsConditionalCheckFailed identifies a conditional put collision without
-// exposing AWS SDK error matching in application-specific use cases.
+// IsConditionalCheckFailed reports whether a DynamoDB conditional write failed its condition.
 func IsConditionalCheckFailed(err error) bool {
 	var conditional *types.ConditionalCheckFailedException
 	return errors.As(err, &conditional)

@@ -625,6 +625,7 @@ final class EpsilonEgxGeneratorTest {
     assertTrue(generatedSource.contains("func (runtime *DynamoDBRuntime) PutItem"));
     assertTrue(generatedSource.contains("func (runtime *DynamoDBRuntime) GetItem"));
     assertTrue(generatedSource.contains("func (runtime *DynamoDBRuntime) UpdateItem"));
+    assertTrue(generatedSource.contains("func (runtime *DynamoDBRuntime) ConditionalUpdateItem"));
     assertTrue(generatedSource.contains("func (runtime *DynamoDBRuntime) ScanPage"));
     assertTrue(generatedSource.contains("func IsConditionalCheckFailed"));
     assertTrue(generatedSource.contains("AWS_ENDPOINT_URL_DYNAMODB"));
@@ -632,6 +633,8 @@ final class EpsilonEgxGeneratorTest {
     assertTrue(generatedModule.contains("go 1.24"));
     assertTrue(generatedModule.contains("service/dynamodb"));
     assertFalse(generatedModule.contains("service/rdsdata"));
+    assertTrue(
+        Files.readString(outputDirectory.resolve("README.md")).contains("ConditionalUpdateItem"));
 
     createRepresentativeAwsPsmModel(sourceModel);
     generateOrFail(
@@ -644,6 +647,37 @@ final class EpsilonEgxGeneratorTest {
     assertFalse(
         Files.readString(outputDirectory.resolve("go.mod")).contains("service/dynamodb"),
         "DynamoDB SDK dependencies must follow the current PSM resources.");
+    assertFalse(
+        Files.readString(outputDirectory.resolve("README.md")).contains("ConditionalUpdateItem"));
+  }
+
+  @Test
+  void generatedConditionalDynamoDbUpdatesRunAgainstSelectedAwsEmulator() throws Exception {
+    String goExecutable = commandExecutable("go");
+    Assumptions.assumeTrue(goExecutable != null, "Go toolchain is not available.");
+    Assumptions.assumeTrue(commandExecutable("docker") != null, "Docker is not available.");
+
+    Path sourceModel = tempDir.resolve("dynamodb-runtime.xmi");
+    Path outputDirectory = tempDir.resolve("dynamodb-runtime-project");
+    createLocalStackDeployableAwsPsmModel(sourceModel);
+    generateOrFail(
+        AwsPsmToArtifactsDefaults.request(
+            REPOSITORY_ROOT, sourceModel, outputDirectory, true, true));
+
+    Files.copy(
+        REPOSITORY_ROOT.resolve(
+            "packages/java/epsilon-text-generation/src/test/resources/go/dynamodb_runtime_test.go"),
+        outputDirectory.resolve("platform/runtime/dynamodb_runtime_test.go"));
+
+    LocalStackRuntime emulator = acquireLocalStackRuntime();
+    try {
+      waitForLocalStack(emulator.containerId(), emulator.endpoint());
+      Map<String, String> env = localStackAwsEnvironment(emulator.endpoint());
+      env.put("AWS_ENDPOINT_URL_DYNAMODB", emulator.endpoint());
+      runGeneratedGoTests(outputDirectory, goExecutable, env);
+    } finally {
+      stopDockerContainer(emulator);
+    }
   }
 
   @Test
