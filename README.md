@@ -34,15 +34,15 @@ The methodology has two connected parts:
 
 ## Contributions and capabilities
 
-| Area                 | MODRISS contribution                                                                                                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Development process  | An iterative and incremental process definition links modeling work with lifecycle activities, roles, tasks, artifacts, review points, and supporting practices.                     |
-| Modeling framework   | Fixed CIM and PIM languages describe the business domain and generic serverless architecture. The PSM language describes the selected cloud platform.                                |
-| Language engineering | Ecore metamodels specify abstract syntax. EVL rules express well-formedness and semantic validation. Browser editors provide concrete notation.                                      |
-| Model refinement     | ETL transformations support semi-automated CIM-to-PIM and PIM-to-PSM refinement. Modelers review and complete decisions that cannot be resolved automatically.                       |
-| Artifact generation  | EGX and EGL templates generate a reviewable AWS project baseline, including infrastructure, Go handlers, contracts, tests, workflows, scripts, documentation, and trace information. |
-| Cloud extensibility  | Users upload PSM metamodels and Epsilon packages to add providers. One CIM and PIM can lead to several provider models and separate generated projects.                              |
-| AI-assisted modeling | A conversational LLM-based assistant supports CIM and PIM modeling activities using the live metamodel as its structural contract.                                                   |
+| Area                  | MODRISS contribution                                                                                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Development process   | An iterative and incremental process definition links modeling work with lifecycle activities, roles, tasks, artifacts, review points, and supporting practices.                     |
+| Modeling framework    | Fixed CIM and PIM languages describe the business domain and generic serverless architecture. The PSM language describes the selected cloud platform.                                |
+| Language engineering  | Ecore metamodels specify abstract syntax. EVL rules express well-formedness and semantic validation. Browser editors provide concrete notation.                                      |
+| Model refinement      | ETL transformations support semi-automated CIM-to-PIM and PIM-to-PSM refinement. Modelers review and complete decisions that cannot be resolved automatically.                       |
+| Artifact generation   | EGX and EGL templates generate a reviewable AWS project baseline, including infrastructure, Go handlers, contracts, tests, workflows, scripts, documentation, and trace information. |
+| Cloud extensibility   | Users upload PSM metamodels and Epsilon packages to add providers. One CIM and PIM can lead to several provider models and separate generated projects.                              |
+| LLM-assisted modeling | A conversational LLM-based assistant supports CIM and PIM modeling activities using the live metamodel as its structural contract.                                                   |
 
 ## Modeling path
 
@@ -184,7 +184,7 @@ Systems Engineering (MODELSWARD 2026), pp. 560–567.
 Mehdi Eidi. _Model-Driven Methodology for Serverless Software Development_. MSc thesis,
 Department of Computer Engineering, Sharif University of Technology. **Ongoing.**
 
-Eidi, M., and Ramsin, R. _MODRISS: AI-Assisted Model-Driven Methodology for Serverless Software Development_.
+Eidi, M., and Ramsin, R. _MODRISS: LLM-Assisted Model-Driven Methodology for Serverless Software Development_.
 Manuscript in preparation; **Ongoing.**
 
 ## Project contacts

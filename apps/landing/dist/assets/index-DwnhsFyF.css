@@ -949,6 +949,7 @@ button {
   width: 100%;
   margin: 0;
   position: relative;
+  container-type: inline-size;
 }
 .workspace-shot:before {
   content: "";
@@ -963,6 +964,26 @@ button {
   display: block;
   position: relative;
   box-shadow: 0 25px 55px #0000003d;
+}
+.workspace-tab-rename {
+  z-index: 1;
+  color: #30464b;
+  width: 4.06%;
+  height: 2.92%;
+  font: 700 0.47cqw/1 var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  background: #dbeae7;
+  border: 1px solid #a9cbc6;
+  border-radius: 5px;
+  justify-content: center;
+  align-items: center;
+  display: flex;
+  position: absolute;
+  top: 1.15%;
+  left: 21.3%;
 }
 .assistant-title {
   grid-template-columns: 62px 1fr;

@@ -65,7 +65,7 @@ const contributions = [
   ['01', 'Development process', 'An iterative and incremental process guides teams from project initiation through coordinated CIM–PIM–PSM modeling and on to release, operations, evolution, and retirement.'],
   ['02', 'Modeling framework', 'Fixed domain-specific languages represent the business domain and generic serverless architecture. Users can extend the PSM level with their own cloud metamodels and Epsilon scripts alongside the built-in AWS language.'],
   ['03', 'Automated refinement', 'Explicit model-to-model transformations refine CIM models into PIM and PSM models. Model-to-text transformations generate an inspectable serverless project from the provider-specific model.'],
-  ['04', 'AI-assisted modeling', 'A conversational LLM-based assistant supports model creation, inspection, explanation, and controlled modification. It works with the live metamodel and keeps generated changes subject to structural conformance and human control.'],
+  ['04', 'LLM-assisted modeling', 'A conversational LLM-based assistant supports model creation, inspection, explanation, and controlled modification. It works with the live metamodel and keeps generated changes subject to structural conformance and human control.'],
 ]
 
 const frameworkItems = [
@@ -104,7 +104,7 @@ function App() {
 
     <header className="hero">
       <div className="hero-copy">
-        <h1>AI-assisted model-driven methodology for <i>serverless software development</i></h1>
+        <h1>LLM-assisted model-driven methodology for <i>serverless software development</i></h1>
         <p className="lede">MODRISS is an ongoing academic research project on how serverless software development can be supported through an explicit process, domain-specific modeling languages, model transformations, and code generation. It also explores LLM-assisted modeling for creating, explaining, and modifying models. The work is conducted at the Methodology Engineering Laboratory, Sharif University of Technology.</p>
         <div className="hero-actions">
           <a className="button primary" href={appUrl}>Open the Modeling Workbench <Icon name="arrow" size={17} /></a>

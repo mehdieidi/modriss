@@ -12874,7 +12874,7 @@ function ge() {
 }
 var _e = {
   plan: { name: [`Plan`, `Increment`], owner: `Product Owner` },
-  cim: { tag: `CIM`, name: [`Domain Modeling`], owner: `Business Modeler`, gate: `G2` },
+  cim: { tag: `CIM`, name: [`Domain Modeling`], owner: `Domain Analyst`, gate: `G2` },
   pim: { tag: `PIM`, name: [`Serverless Design`], owner: `Solutions Architect`, gate: `G3` },
   psm: { tag: `PSM`, name: [`Cloud Realization`], owner: `Cloud Engineer`, gate: `G4` },
   artifacts: { tag: `Artifacts`, name: [`Complete & Test`], owner: `Software Engineer` },
@@ -13610,7 +13610,7 @@ var Fe = [
     ],
     [
       `04`,
-      `AI-assisted modeling`,
+      `LLM-assisted modeling`,
       `A conversational LLM-based assistant supports model creation, inspection, explanation, and controlled modification. It works with the live metamodel and keeps generated changes subject to structural conformance and human control.`,
     ],
   ],
@@ -13701,7 +13701,7 @@ function Le() {
             children: [
               (0, p.jsxs)(`h1`, {
                 children: [
-                  `AI-assisted model-driven methodology for `,
+                  `LLM-assisted model-driven methodology for `,
                   (0, p.jsx)(`i`, { children: `serverless software development` }),
                 ],
               }),
@@ -14035,12 +14035,19 @@ function Le() {
               }),
             ],
           }),
-          (0, p.jsx)(`figure`, {
+          (0, p.jsxs)(`figure`, {
             className: `workspace-shot`,
-            children: (0, p.jsx)(`img`, {
-              src: xe,
-              alt: `MODRISS browser-based CIM modeling workbench with a visual process model, modeling palette, lifecycle actions, and conversational assistant.`,
-            }),
+            children: [
+              (0, p.jsx)(`img`, {
+                src: xe,
+                alt: `MODRISS browser-based CIM modeling workbench with a visual process model, modeling palette, lifecycle actions, and conversational assistant.`,
+              }),
+              (0, p.jsx)(`span`, {
+                className: `workspace-tab-rename`,
+                "aria-hidden": `true`,
+                children: `Domain`,
+              }),
+            ],
           }),
         ],
       }),
