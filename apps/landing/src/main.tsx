@@ -211,6 +211,7 @@ function App() {
       </div>
       <figure className="workspace-shot">
         <img src={workspaceScreenshot} alt="MODRISS browser-based CIM modeling workbench with a visual process model, modeling palette, lifecycle actions, and conversational assistant." />
+        <span className="workspace-tab-rename" aria-hidden="true">Domain</span>
       </figure>
     </section>
 

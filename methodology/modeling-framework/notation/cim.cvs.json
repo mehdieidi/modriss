@@ -1,6 +1,6 @@
 {
   "cvsVersion": 2,
-  "displayName": "Business",
+  "displayName": "Domain",
   "metamodelRef": {
     "level": "cim",
     "ecore": "methodology/modeling-framework/metamodels/cim/cim-combined.ecore",

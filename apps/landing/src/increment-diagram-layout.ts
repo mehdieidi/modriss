@@ -30,7 +30,7 @@ export type IncrementLayout = {
 
 const content = {
   plan: { name: ['Plan', 'Increment'], owner: 'Product Owner' },
-  cim: { tag: 'CIM', name: ['Domain Modeling'], owner: 'Business Modeler', gate: 'G2' },
+  cim: { tag: 'CIM', name: ['Domain Modeling'], owner: 'Domain Analyst', gate: 'G2' },
   pim: { tag: 'PIM', name: ['Serverless Design'], owner: 'Solutions Architect', gate: 'G3' },
   psm: { tag: 'PSM', name: ['Cloud Realization'], owner: 'Cloud Engineer', gate: 'G4' },
   artifacts: { tag: 'Artifacts', name: ['Complete & Test'], owner: 'Software Engineer' },
