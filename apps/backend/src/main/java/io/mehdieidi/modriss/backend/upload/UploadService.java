@@ -57,16 +57,9 @@ public class UploadService {
       throw new PlatformException(413, "Attachment file is too large.");
     }
     String fileName = file.getOriginalFilename();
-    String extension = extension(fileName);
-    if (!ASSISTANT_TEXT_EXTENSIONS.contains(extension)) {
-      throw new PlatformException(415, "Only .md, .txt, and .json attachments are supported.");
-    }
+    String extension = supportedExtension(fileName);
     byte[] bytes = readRequestContent(file);
-    String text = decodeUtf8(bytes);
-    rejectSuspiciousText(text);
-    if ("json".equals(extension)) {
-      validateJson(text);
-    }
+    validateAttachmentContents(extension, bytes);
     try {
       return storage.store(scope, fileName, file.getContentType(), bytes);
     } catch (PlatformException ex) {
@@ -82,6 +75,24 @@ public class UploadService {
           ex);
       throw new PlatformException(503, "Attachment storage is temporarily unavailable.");
     }
+  }
+
+  void validateAttachment(String fileName, byte[] bytes) {
+    validateAttachmentContents(supportedExtension(fileName), bytes);
+  }
+
+  private String supportedExtension(String fileName) {
+    String extension = extension(fileName);
+    if (!ASSISTANT_TEXT_EXTENSIONS.contains(extension)) {
+      throw new PlatformException(415, "Only .md, .txt, and .json attachments are supported.");
+    }
+    return extension;
+  }
+
+  private void validateAttachmentContents(String extension, byte[] bytes) {
+    String text = decodeUtf8(bytes);
+    rejectSuspiciousText(text);
+    if ("json".equals(extension)) validateJson(text);
   }
 
   /**

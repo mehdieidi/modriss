@@ -30,6 +30,7 @@ function resolveProjectId(project) {
 }
 const getElementTarget = (event) => (event.target instanceof Element ? event.target : null);
 const LAST_PROJECT_STORAGE_PREFIX = "modriss.lastProjectId";
+let projectCreationInFlight = false;
 
 function defaultModelName(typeKey) {
   const configured = state.modelingConfig.config?.levels?.[typeKey]?.modelNameTemplate;
@@ -77,6 +78,16 @@ export function bindProjectDialogActions() {
   if (el.createProjectBtn && el.createProjectBtn.dataset.boundProjectCreate !== "true") {
     el.createProjectBtn.dataset.boundProjectCreate = "true";
     el.createProjectBtn.addEventListener("click", createProject);
+  }
+
+  if (el.importProjectBtn && el.importProjectBtn.dataset.boundProjectImport !== "true") {
+    el.importProjectBtn.dataset.boundProjectImport = "true";
+    el.importProjectBtn.addEventListener("click", () => el.importProjectFileInput.click());
+    el.importProjectFileInput.addEventListener("change", (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (file) importProject(file);
+    });
   }
 
   if (el.newProjectName && el.newProjectName.dataset.boundProjectEnter !== "true") {
@@ -216,6 +227,9 @@ export function bindProjectDialogActions() {
 // ── Show / hide project dialog ────────────────────────────────────────────────
 
 export async function showProjectDialog() {
+  if (!projectCreationInFlight && el.projectCreateStatus) {
+    el.projectCreateStatus.textContent = "";
+  }
   el.projectOverlay.classList.remove("hidden");
   await refreshProjectList();
 }
@@ -602,22 +616,51 @@ export async function refreshProjectList() {
 // ── Create project ────────────────────────────────────────────────────────────
 
 export async function createProject() {
+  if (projectCreationInFlight) return;
   const name = el.newProjectName.value.trim();
   if (!name) {
     el.newProjectName.focus();
     return;
   }
-  try {
-    setBusy("Creating project…");
-    const project = await api("/projects", {
+  await openCreatedProject("Creating project…", "Failed to create project.", () =>
+    api("/projects", {
       method: "POST",
       body: JSON.stringify({ name, description: el.newProjectDesc.value.trim() }),
-    });
+    }),
+  );
+}
+
+async function importProject(file) {
+  if (projectCreationInFlight) return;
+  await openCreatedProject("Importing project ZIP…", "Failed to import project.", () =>
+    api("/projects/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: file,
+    }),
+  );
+}
+
+async function openCreatedProject(progress, errorPrefix, request) {
+  projectCreationInFlight = true;
+  if (el.createProjectBtn) el.createProjectBtn.disabled = true;
+  if (el.importProjectBtn) el.importProjectBtn.disabled = true;
+  if (el.projectCreateStatus) el.projectCreateStatus.textContent = progress;
+  try {
+    setBusy(progress);
+    const project = await request();
     el.newProjectName.value = "";
     el.newProjectDesc.value = "";
     await loadProject(project);
+    if (el.projectCreateStatus) el.projectCreateStatus.textContent = "";
   } catch (err) {
-    setError(`Failed to create project: ${err.message}`);
+    const message = formatUserError(err, { prefix: errorPrefix });
+    if (el.projectCreateStatus) el.projectCreateStatus.textContent = message;
+    setError(message);
+  } finally {
+    projectCreationInFlight = false;
+    if (el.createProjectBtn) el.createProjectBtn.disabled = false;
+    if (el.importProjectBtn) el.importProjectBtn.disabled = false;
   }
 }
 
@@ -871,9 +914,14 @@ export async function downloadCurrentProject() {
     projectName.replaceAll(/[^A-Za-z0-9._-]+/g, "-").replaceAll(/^-+|-+$/g, "") || "project"
   }.zip`;
   try {
-    const response = await fetch(apiUrl(`/projects/${state.project.id}/download`), {
-      headers: apiAuthHeaders(),
-    });
+    if (el.exportProjectBtn) el.exportProjectBtn.disabled = true;
+    setBusy("Exporting project ZIP…");
+    const response = await fetch(
+      apiUrl(`/projects/${encodeURIComponent(state.project.id)}/export`),
+      {
+        headers: apiAuthHeaders(),
+      },
+    );
     if (!response.ok) {
       let message = `Download failed (${response.status})`;
       try {
@@ -898,11 +946,15 @@ export async function downloadCurrentProject() {
     const link = document.createElement("a");
     link.href = objectUrl;
     link.download = filename;
+    document.body.append(link);
     link.click();
-    URL.revokeObjectURL(objectUrl);
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     setStatus(`Downloaded project: ${filename}`);
   } catch (error) {
     setError(error, { prefix: "Project download failed." });
+  } finally {
+    if (el.exportProjectBtn) el.exportProjectBtn.disabled = false;
   }
 }
 

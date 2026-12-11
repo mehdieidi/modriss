@@ -64,6 +64,7 @@ import {
 import {
   bindProjectDialogActions,
   deleteCurrentProject,
+  downloadCurrentProject,
   restoreLastProjectIfPossible,
   showProjectMembersDialog,
   showProjectDialog,
@@ -823,6 +824,7 @@ function bindEvents() {
       toggleFileSubmenu("export");
     });
   }
+  el.exportProjectBtn?.addEventListener("click", downloadCurrentProject);
   if (el.importModelBtn) {
     el.importModelBtn.addEventListener("click", (event) => {
       event.stopPropagation();

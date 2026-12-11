@@ -284,7 +284,7 @@
                 title="Export current model"
                 type="button"
               >
-                <span>Export</span>
+                <span>Export Model</span>
                 <span aria-hidden="true" class="rail-submenu-chevron">›</span>
               </button>
               <div class="rail-submenu-panel hidden" id="exportModelSubmenu" role="menu">
@@ -314,7 +314,7 @@
                 title="Import model into current view"
                 type="button"
               >
-                <span>Import</span>
+                <span>Import Model</span>
                 <span aria-hidden="true" class="rail-submenu-chevron">›</span>
               </button>
               <div class="rail-submenu-panel hidden" id="importModelSubmenu" role="menu">
@@ -336,6 +336,14 @@
                 </button>
               </div>
             </div>
+            <button
+              class="ide-menu-item"
+              id="exportProjectBtn"
+              title="Download the saved project as a ZIP"
+              type="button"
+            >
+              Export Project
+            </button>
             <input
               accept=".json,.xmi,application/json,application/xml,text/xml"
               hidden
@@ -1299,7 +1307,7 @@
           </div>
           <h2 class="project-dialog-title">Welcome</h2>
           <p class="project-dialog-subtitle">
-            Select a project or create a new one to start modeling.
+            Open, create, or import a project to start modeling.
           </p>
 
           <div class="project-dialog-body">
@@ -1336,6 +1344,16 @@
                 >
                   Create Project
                 </button>
+                <button class="btn btn-full" id="importProjectBtn" type="button">
+                  Import Project ZIP
+                </button>
+                <input
+                  accept=".zip,application/zip"
+                  hidden
+                  id="importProjectFileInput"
+                  type="file"
+                />
+                <div class="project-create-status" id="projectCreateStatus" role="status"></div>
               </div>
             </div>
           </div>

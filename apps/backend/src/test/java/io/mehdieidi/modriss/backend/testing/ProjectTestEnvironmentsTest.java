@@ -215,6 +215,7 @@ class ProjectTestEnvironmentsTest {
       assertThat(environments.matches(deployment, live)).isFalse();
       deployment.set("environment", live.deepCopy().put("mode", ProjectTestEnvironments.MODE));
       assertThat(environments.matches(deployment, live)).isTrue();
+      assertThat(environments.matches(deployment.deepCopy().put("imported", true), live)).isFalse();
       assertThat(environments.matches(deployment, live.deepCopy().put("id", "instance:restarted")))
           .isFalse();
       assertThat(environments.matches(deployment, live.deepCopy().put("status", "STOPPED")))

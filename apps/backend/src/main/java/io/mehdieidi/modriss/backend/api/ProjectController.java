@@ -1,12 +1,16 @@
 package io.mehdieidi.modriss.backend.api;
 
 import io.mehdieidi.modriss.platform.export.application.ProjectArchiveService;
+import io.mehdieidi.modriss.platform.export.application.ProjectTransferService;
 import io.mehdieidi.modriss.platform.identity.domain.UserRecord;
+import io.mehdieidi.modriss.platform.kernel.PlatformException;
 import io.mehdieidi.modriss.platform.project.application.ProjectService;
 import io.mehdieidi.modriss.platform.project.domain.ProjectMember;
 import io.mehdieidi.modriss.platform.project.domain.ProjectRecord;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -30,14 +34,21 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RequestMapping("/api/projects")
 public class ProjectController {
 
+  private static final String ZIP = "application/zip";
+
   private final ProjectService projects;
   private final ProjectArchiveService archives;
+  private final ProjectTransferService transfer;
   private final AuthSupport auth;
 
   public ProjectController(
-      ProjectService projects, ProjectArchiveService archives, AuthSupport auth) {
+      ProjectService projects,
+      ProjectArchiveService archives,
+      ProjectTransferService transfer,
+      AuthSupport auth) {
     this.projects = projects;
     this.archives = archives;
+    this.transfer = transfer;
     this.auth = auth;
   }
 
@@ -63,6 +74,28 @@ public class ProjectController {
   ProjectRecord create(
       @RequestHeader("X-Auth-Token") String token, @Valid @RequestBody SaveProjectRequest request) {
     return projects.create(auth.user(token), request.name(), request.description());
+  }
+
+  @PostMapping(path = "/import", consumes = ZIP)
+  ProjectRecord importProject(
+      @RequestHeader("X-Auth-Token") String token, HttpServletRequest request) throws IOException {
+    UserRecord user = auth.user(token);
+    if (request.getContentLengthLong() > ProjectTransferService.MAX_ZIP_BYTES) {
+      throw new PlatformException(413, "The project exceeds the archive size limit.");
+    }
+    return transfer.importProject(user, request.getInputStream());
+  }
+
+  @GetMapping("/{id}/export")
+  ResponseEntity<byte[]> exportProject(
+      @RequestHeader("X-Auth-Token") String token, @PathVariable("id") String id) {
+    UserRecord user = auth.user(token);
+    ProjectRecord project = projects.get(user, id);
+    return ResponseEntity.ok()
+        .contentType(MediaType.parseMediaType(ZIP))
+        .header(HttpHeaders.CONTENT_DISPOSITION, archiveDisposition(project))
+        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+        .body(transfer.exportProject(user, id));
   }
 
   /**
@@ -91,13 +124,8 @@ public class ProjectController {
     ProjectRecord project = projects.get(user, id);
     StreamingResponseBody body = output -> archives.writeZip(user, id, output);
     return ResponseEntity.ok()
-        .contentType(MediaType.parseMediaType("application/zip"))
-        .header(
-            HttpHeaders.CONTENT_DISPOSITION,
-            ContentDisposition.attachment()
-                .filename(downloadFileName(project), StandardCharsets.UTF_8)
-                .build()
-                .toString())
+        .contentType(MediaType.parseMediaType(ZIP))
+        .header(HttpHeaders.CONTENT_DISPOSITION, archiveDisposition(project))
         .body(body);
   }
 
@@ -203,6 +231,13 @@ public class ProjectController {
         project.name() == null || project.name().isBlank() ? project.id() : project.name();
     String safe = name.replaceAll("[^A-Za-z0-9._-]+", "-").replaceAll("^-+|-+$", "");
     return (safe.isBlank() ? "project" : safe) + ".zip";
+  }
+
+  private String archiveDisposition(ProjectRecord project) {
+    return ContentDisposition.attachment()
+        .filename(downloadFileName(project), StandardCharsets.UTF_8)
+        .build()
+        .toString();
   }
 
   /**

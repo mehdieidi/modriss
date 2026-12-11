@@ -6,6 +6,7 @@ import io.mehdieidi.modriss.backend.upload.UploadStorage;
 import io.mehdieidi.modriss.platform.artifact.application.ArtifactService;
 import io.mehdieidi.modriss.platform.assistant.turn.AssistantTurnStore;
 import io.mehdieidi.modriss.platform.export.application.ProjectArchiveService;
+import io.mehdieidi.modriss.platform.export.application.ProjectTransferService;
 import io.mehdieidi.modriss.platform.identity.application.AuthService;
 import io.mehdieidi.modriss.platform.kernel.ModelLevel;
 import io.mehdieidi.modriss.platform.kernel.PlatformException;
@@ -21,6 +22,7 @@ import io.mehdieidi.modriss.platform.modeling.runtime.MdeRuntimeOptions;
 import io.mehdieidi.modriss.platform.modeling.runtime.MdeRuntimePaths;
 import io.mehdieidi.modriss.platform.project.application.ProjectService;
 import io.mehdieidi.modriss.platform.storage.api.PlatformStore;
+import io.mehdieidi.modriss.platform.storage.api.ProjectTransferStore;
 import io.mehdieidi.modriss.platform.transformation.application.MdeJobService;
 import io.mehdieidi.modriss.platform.transformation.application.TransformationService;
 import io.mehdieidi.modriss.platform.transformation.synchronization.TransformationSynchronizationCoordinator;
@@ -129,6 +131,12 @@ public class CoreServicesConfig {
   @Bean
   ProjectArchiveService projectArchiveService(PlatformStore store, ProjectService projectService) {
     return new ProjectArchiveService(store, projectService);
+  }
+
+  @Bean
+  ProjectTransferService projectTransferService(
+      PlatformStore store, ProjectService projects, ProjectTransferStore transfer) {
+    return new ProjectTransferService(store, projects, transfer);
   }
 
   /**
@@ -286,7 +294,7 @@ public class CoreServicesConfig {
   }
 
   @Bean
-  UploadStorage uploadStorage(BackendProperties properties, ObjectMapper mapper) {
+  LocalUploadStorage uploadStorage(BackendProperties properties, ObjectMapper mapper) {
     Path root = properties.upload().root();
     if (root == null) {
       root = properties.storageRoot().resolve("uploads");

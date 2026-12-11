@@ -419,6 +419,16 @@
   margin-top: 2px;
 }
 
+.project-create-status {
+  color: var(--text);
+  font: 500 13px/1.4 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.project-create-status:empty {
+  display: none;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

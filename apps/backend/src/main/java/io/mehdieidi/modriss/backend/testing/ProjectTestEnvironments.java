@@ -289,7 +289,8 @@ public class ProjectTestEnvironments {
   }
 
   boolean matches(JsonNode deployment, JsonNode environment) {
-    return MODE.equals(deployment.path("environment").path("mode").asText())
+    return !deployment.path("imported").asBoolean()
+        && MODE.equals(deployment.path("environment").path("mode").asText())
         && environment.path("status").asText().equals("RUNNING")
         && !environment.path("id").asText().isEmpty()
         && environment

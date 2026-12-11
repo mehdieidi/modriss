@@ -112,6 +112,54 @@ public class LocalUploadStorage implements UploadStorage {
     return Files.readAllBytes(content);
   }
 
+  UploadedFileRecord restore(
+      UploadScope scope,
+      String id,
+      String fileName,
+      String contentType,
+      Instant uploadedAt,
+      byte[] content)
+      throws IOException {
+    String safeId = sanitizeId(id);
+    UploadedFileRecord record =
+        new UploadedFileRecord(
+            safeId,
+            scope.userId(),
+            scope.projectId(),
+            scope.level(),
+            scope.sessionId(),
+            fileName,
+            "content",
+            contentType,
+            content.length,
+            uploadedAt);
+    Path directory = uploadDirectory(scope, safeId);
+    Files.createDirectories(directory.getParent());
+    Files.createDirectory(directory);
+    try {
+      Files.write(
+          directory.resolve(record.storedFileName()), content, StandardOpenOption.CREATE_NEW);
+      mapper.writeValue(directory.resolve(METADATA_FILE).toFile(), record);
+      return record;
+    } catch (IOException | RuntimeException ex) {
+      try {
+        removeRestoredUpload(record);
+      } catch (IOException cleanup) {
+        ex.addSuppressed(cleanup);
+      }
+      throw ex;
+    }
+  }
+
+  void removeRestoredUpload(UploadedFileRecord record) throws IOException {
+    UploadScope scope =
+        new UploadScope(record.userId(), record.projectId(), record.level(), record.sessionId());
+    Path directory = uploadDirectory(scope, record.id());
+    Files.deleteIfExists(directory.resolve(record.storedFileName()));
+    Files.deleteIfExists(directory.resolve(METADATA_FILE));
+    Files.deleteIfExists(directory);
+  }
+
   private Path uploadDirectory(UploadScope scope, String id) {
     Path directory = sessionDirectory(scope).resolve(sanitizeId(id)).normalize();
     if (!directory.startsWith(root)) {
