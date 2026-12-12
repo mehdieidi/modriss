@@ -36,6 +36,9 @@ import tools.jackson.databind.node.ObjectNode;
 /** Owns authenticated emulator jobs, immutable source snapshots, and durable execution evidence. */
 @Service
 public class TestEnvironmentService {
+  private static final int MAX_FILE_BASE64_LENGTH = 10_666_668;
+  private static final int MAX_FILE_RESULT_LINE = 16_000_000;
+  private static final String RUNNER_RESULT_PREFIX = "{\"type\": \"result\",";
   private final ArtifactService artifacts;
   private final ProjectService projects;
   private final JdbcTemplate jdbc;
@@ -102,19 +105,21 @@ public class TestEnvironmentService {
     List<ObjectNode> jobs =
         before == null || before.isBlank()
             ? jdbc.query(
-                "SELECT document::text FROM test_environment_jobs WHERE project_id = ? ORDER BY"
+                "SELECT (document - ARRAY['events', 'result', 'input'])::text"
+                    + " FROM test_environment_jobs WHERE project_id = ? ORDER BY"
                     + " created_at DESC LIMIT 80",
                 (rs, row) -> parse(rs.getString(1)),
                 projectId)
             : jdbc.query(
-                "SELECT document::text FROM test_environment_jobs WHERE project_id = ? AND"
+                "SELECT (document - ARRAY['events', 'result', 'input'])::text"
+                    + " FROM test_environment_jobs WHERE project_id = ? AND"
                     + " created_at < (SELECT created_at FROM test_environment_jobs WHERE project_id"
                     + " = ? AND id = ?) ORDER BY created_at DESC LIMIT 80",
                 (rs, row) -> parse(rs.getString(1)),
                 projectId,
                 projectId,
                 before);
-    result.set("jobs", mapper.valueToTree(jobs.stream().map(this::summary).toList()));
+    result.set("jobs", mapper.valueToTree(jobs));
     if (jobs.size() == 80) result.put("historyCursor", jobs.get(79).path("id").asText());
     var deployments =
         jdbc.query(
@@ -174,6 +179,17 @@ public class TestEnvironmentService {
     if (!List.of("DEPLOY", "EXECUTE", "SCRIPT", "OBSERVE").contains(kind)) {
       throw new PlatformException(400, "Unknown test operation.");
     }
+    String action = input.path("action").asText("");
+    boolean httpRequest = kind.equals("EXECUTE") && action.equals("request");
+    if (httpRequest && input.path("input").has("file")) {
+      JsonNode file = input.path("input").path("file");
+      if (!file.isObject() || !file.path("base64").isTextual()) {
+        throw new PlatformException(400, "A file attachment must include base64 data.");
+      }
+      if (file.path("base64").asText().length() > MAX_FILE_BASE64_LENGTH) {
+        throw new PlatformException(413, "File attachments are limited to 8 MB.");
+      }
+    }
     ObjectNode request = input.deepCopy();
     request.put("kind", kind);
     ObjectNode job = mapper.createObjectNode();
@@ -189,14 +205,20 @@ public class TestEnvironmentService {
     job.put("region", region);
     job.put("accountId", account(projectId));
     job.put("resourceId", input.path("resourceId").asText(""));
-    job.put("action", input.path("action").asText(""));
+    job.put("action", action);
     job.put(
         "scenario",
         input
             .path("scenario")
             .asText("")
             .substring(0, Math.min(300, input.path("scenario").asText("").length())));
-    job.set("input", input.path("input").deepCopy());
+    JsonNode evidenceInput = input.path("input").deepCopy();
+    if (httpRequest) {
+      if (evidenceInput.path("file") instanceof ObjectNode attachment) attachment.remove("base64");
+      if (evidenceInput.path("signedUpload") instanceof ObjectNode signedForm)
+        signedForm.remove("fields");
+    }
+    job.set("input", evidenceInput);
     job.set("events", mapper.createArrayNode());
     request.put("projectId", projectId);
     request.put("jobId", id);
@@ -568,11 +590,15 @@ public class TestEnvironmentService {
 
   private String boundedLine(BufferedReader reader) throws java.io.IOException {
     StringBuilder line = new StringBuilder();
+    int limit = 3_000_000;
     int value;
     boolean truncated = false;
     while ((value = reader.read()) != -1 && value != '\n') {
-      if (line.length() < 3_000_000) line.append((char) value);
-      else truncated = true;
+      if (line.length() < limit) {
+        line.append((char) value);
+        if (line.length() == RUNNER_RESULT_PREFIX.length()
+            && line.toString().equals(RUNNER_RESULT_PREFIX)) limit = MAX_FILE_RESULT_LINE;
+      } else truncated = true;
     }
     if (value == -1 && line.isEmpty()) return null;
     return truncated
@@ -581,7 +607,7 @@ public class TestEnvironmentService {
                 "type",
                 "log",
                 "message",
-                "A runner observation exceeded the 3 MB line limit and was omitted."))
+                "A runner message exceeded its capture limit and was omitted."))
         : line.toString();
   }
 
@@ -616,12 +642,6 @@ public class TestEnvironmentService {
         job.path("status").asText(),
         mapper.writeValueAsString(job),
         job.path("id").asText());
-  }
-
-  private ObjectNode summary(ObjectNode job) {
-    ObjectNode copy = job.deepCopy();
-    copy.remove(List.of("events", "result", "input"));
-    return copy;
   }
 
   private ObjectNode parse(String json) {

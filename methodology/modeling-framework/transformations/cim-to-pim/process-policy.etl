@@ -667,7 +667,7 @@ rule SecurityConstraint2SecurityPolicies
   sec.authenticationRequired = hasText(sc.authenticationNeed);
   sec.authorizationRequired = hasText(sc.authorizationRule);
   sec.authStrength = sc.authenticationNeed;
-  sec.auditRequired = sc.auditAccessRequired or sc.nonRepudiationRequired;
+  sec.auditRequired = isTrue(sc.auditAccessRequired) or isTrue(sc.nonRepudiationRequired);
   sec.encryptionInTransitRequired = true;
   sec.encryptionAtRestRequired = sc.constrainedInformation.exists(i | isSensitive(i));
   sec.secretsRequired = false;
@@ -678,7 +678,7 @@ rule SecurityConstraint2SecurityPolicies
   auth.policyScope = "authentication";
   auth.authenticationRequired = sec.authenticationRequired;
   auth.authScheme = sc.authenticationNeed.orDefault("TBD");
-  auth.mfaRequired = sc.segregationOfDutiesRequired or sc.nonRepudiationRequired;
+  auth.mfaRequired = isTrue(sc.segregationOfDutiesRequired) or isTrue(sc.nonRepudiationRequired);
   if (sc.constrainedActors.notEmpty()) {
     var idp = cachedEquivalent(sc.constrainedActors.first(), "Actor2Principal");
     var actorIdp = SECURITY!IdentityProvider.all.selectOne(provider | provider.principals.includes(idp));

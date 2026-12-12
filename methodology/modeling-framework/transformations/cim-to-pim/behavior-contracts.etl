@@ -109,7 +109,7 @@ rule BusinessEvent2EventType
   et.orderingKey = e.orderingKeyCandidate;
   et.externalEvent = e.externallyVisible;
   et.auditEvent = e.auditRelevant;
-  et.replayable = e.retentionRelevant or e.auditRelevant;
+  et.replayable = isTrue(e.retentionRelevant) or isTrue(e.auditRelevant);
   et.containsPersonalData = e.payload.exists(i | isPersonal(i));
   et.schema = schema;
   et.envelope = defaultEventEnvelope(e.id);

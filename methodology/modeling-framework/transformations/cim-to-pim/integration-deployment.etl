@@ -92,7 +92,7 @@ operation createEventChannelsAndFlows() {
     }
     ch.partitionKeyExpression = e.orderingKeyCandidate;
     ch.encrypted = ch.encrypted or e.payload.exists(i | isSensitive(i));
-    ch.replayRequired = ch.replayRequired or e.retentionRelevant or e.auditRelevant;
+    ch.replayRequired = isTrue(ch.replayRequired) or isTrue(e.retentionRelevant) or isTrue(e.auditRelevant);
     ch.deadLetterRequired = true;
 
     for (cmd in e.expectedByCommands) {

@@ -777,7 +777,7 @@ rule BuildScript {
   overwrite : true
   parameters : Map {"awsRoot" = awsRoot(), "emitCtx" = emitCtx()}
   /** Records or verifies results after execution. */
-  post { emitCtx().recordArtifact("scripts/build.sh", "SCRIPT", "AWSPSM2ART_BuildScript", Sequence{awsRoot()}, "PRESERVE_PROTECTED_REGIONS", Sequence{awsRoot().manualRegionId("build-customizations")}); }
+  post { emitCtx().recordArtifact("scripts/build.sh", "SCRIPT", "AWSPSM2ART_BuildScript", Sequence{awsRoot()}, "PRESERVE_PROTECTED_REGIONS", Sequence{awsRoot().manualRegionId("build-dependencies"), awsRoot().manualRegionId("build-customizations")}); }
 }
 
 /** Generates the Windows PowerShell build equivalent. */
@@ -787,7 +787,7 @@ rule BuildPowerShellScript {
   merge : true
   overwrite : true
   parameters : Map {"awsRoot" = awsRoot(), "emitCtx" = emitCtx()}
-  post { emitCtx().recordArtifact("scripts/build.ps1", "SCRIPT", "AWSPSM2ART_BuildPowerShellScript", Sequence{awsRoot()}, "PRESERVE_PROTECTED_REGIONS", Sequence{awsRoot().manualRegionId("build-powershell-customizations")}); }
+  post { emitCtx().recordArtifact("scripts/build.ps1", "SCRIPT", "AWSPSM2ART_BuildPowerShellScript", Sequence{awsRoot()}, "PRESERVE_PROTECTED_REGIONS", Sequence{awsRoot().manualRegionId("build-powershell-dependencies"), awsRoot().manualRegionId("build-powershell-customizations")}); }
 }
 
 /** Generates artifacts or model elements for Test Script. */

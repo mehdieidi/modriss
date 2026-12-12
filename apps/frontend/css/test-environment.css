@@ -1705,3 +1705,35 @@ html.light .test-environment {
     gap: 8px;
   }
 }
+.te-file-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 10px 0;
+}
+
+.te-file-controls label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.te-file-controls input,
+.te-file-controls select {
+  max-width: 100%;
+}
+
+.te-file-picker input[type="file"] {
+  width: min(230px, 100%);
+}
+
+.te-file-controls small {
+  flex-basis: 100%;
+}
+
+.te-file-name {
+  overflow-wrap: anywhere;
+}

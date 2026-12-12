@@ -258,7 +258,7 @@ rule DataClassification2DataProtectionPolicy
   pol.policyScope = dc.kind.asString();
   pol.productionRequired = isSensitiveClassification(dc);
   pol.classification = dc.kind.asString() + "/" + dc.identifiability.asString();
-  pol.encryptionRequired = dc.encryptionExpected or isSensitiveClassification(dc);
+  pol.encryptionRequired = isTrue(dc.encryptionExpected) or isSensitiveClassification(dc);
   pol.maskingRequired = dc.maskingExpected;
   pol.tokenizationRequired = dc.kind.asString() = "AUTHENTICATION_SECRET" or dc.kind.asString() = "FINANCIAL" or dc.kind.asString() = "HEALTH";
   pol.accessAuditRequired = dc.auditAccessRequired;

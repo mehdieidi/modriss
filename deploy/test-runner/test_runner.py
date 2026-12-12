@@ -106,6 +106,7 @@ class WorkerTest(unittest.TestCase):
         resource = {"PhysicalResourceId": "api", "ResourceType": "AWS::ApiGateway::RestApi", "stages": ["test"]}
         response = MagicMock(code=200, headers={})
         response.read.return_value = b'{}'
+        response.__enter__.return_value = response
         for headers in ({"Authorization": "Bearer example"}, {"authorization": "Bearer expired"}, {}):
             with self.subTest(headers=headers), patch("urllib.request.build_opener") as factory:
                 factory.return_value.open.return_value = response
@@ -131,6 +132,7 @@ class WorkerTest(unittest.TestCase):
             self.worker().http(resource, {"stage":"test", "auth":"aws-iam", "headers":{"Authorization":"Bearer token"}})
         response = MagicMock(code=200, headers={})
         response.read.return_value = b'{}'
+        response.__enter__.return_value = response
         with patch("urllib.request.build_opener") as factory:
             factory.return_value.open.return_value = response
             self.worker().http(resource, {"stage":"test", "auth":"aws-iam"})

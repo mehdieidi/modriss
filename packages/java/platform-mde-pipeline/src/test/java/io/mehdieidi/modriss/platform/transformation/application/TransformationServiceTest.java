@@ -727,6 +727,17 @@ class TransformationServiceTest {
                     customLogic));
     String serviceInternalDirectory =
         handlerPath.substring(0, handlerPath.indexOf("/cmd/")) + "/internal/application/custom";
+    String applicationPath =
+        artifact.files().keySet().stream()
+            .filter(path -> path.contains("/internal/application/") && path.endsWith(".go"))
+            .findFirst()
+            .orElseThrow();
+    String applicationSource =
+        artifact.files().get(applicationPath)
+            + "\n// Developer-owned application implementation.\n";
+    services
+        .artifacts()
+        .updateFile(context.user(), artifact.id(), applicationPath, applicationSource);
     String customNotesPath = serviceInternalDirectory + "/notes.md";
     services.artifacts().createDirectory(context.user(), artifact.id(), serviceInternalDirectory);
     services
@@ -740,6 +751,10 @@ class TransformationServiceTest {
     assertTrue(
         regenerated.files().get(handlerPath).contains(customLogic),
         "Regeneration must preserve content edited inside protected regions.");
+    assertEquals(
+        applicationSource,
+        regenerated.files().get(applicationPath),
+        "Regeneration must preserve a developer-completed application scaffold.");
     assertEquals(
         "User-maintained project notes.",
         regenerated.files().get(customNotesPath),

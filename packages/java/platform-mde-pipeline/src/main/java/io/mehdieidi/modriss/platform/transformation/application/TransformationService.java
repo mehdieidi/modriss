@@ -527,7 +527,7 @@ public final class TransformationService {
       Files.write(psmXmi, sourceBytes);
       addTiming("java.tempWriteMs", System.nanoTime() - phaseStarted);
       phaseStarted = System.nanoTime();
-      stageProtectedRegionFiles(outputDirectory, previousFiles);
+      stageRegenerationFiles(outputDirectory, previousFiles);
       addTiming("egx.protectedRegionSetupMs", System.nanoTime() - phaseStarted);
 
       phaseStarted = System.nanoTime();
@@ -575,15 +575,26 @@ public final class TransformationService {
   }
 
   /**
-   * Stages existing files that contain EGL protected regions so merge-enabled templates can recover
-   * developer-owned content.
+   * Stages protected regions and developer-owned scaffolds so regeneration can honor both
+   * preservation strategies.
    */
-  private void stageProtectedRegionFiles(Path outputDirectory, Map<String, String> files)
+  private void stageRegenerationFiles(Path outputDirectory, Map<String, String> files)
       throws Exception {
+    Set<String> developerScaffolds = new LinkedHashSet<>();
+    String previousTrace = files.get("generated/trace/artifact-trace.json");
+    if (previousTrace != null) {
+      for (JsonNode artifact : store.objectMapper().readTree(previousTrace).path("artifacts")) {
+        if ("CREATE_IF_ABSENT".equals(artifact.path("mergeStrategy").asText())) {
+          developerScaffolds.add(artifact.path("path").asText());
+        }
+      }
+    }
     Path outputRoot = outputDirectory.toAbsolutePath().normalize();
     for (Map.Entry<String, String> entry : files.entrySet()) {
       String content = entry.getValue();
-      if (content == null || !content.contains("protected region ")) {
+      if (content == null
+          || (!developerScaffolds.contains(entry.getKey())
+              && !content.contains("protected region "))) {
         continue;
       }
       Path target = outputRoot.resolve(entry.getKey()).normalize();

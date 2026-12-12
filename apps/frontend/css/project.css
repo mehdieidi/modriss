@@ -287,7 +287,7 @@
 
 .project-dialog-body {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 0;
   min-height: 270px;
 }
@@ -784,7 +784,7 @@ body.canvas-panning * {
   }
 
   .project-dialog-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     min-height: 0;
   }

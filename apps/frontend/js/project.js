@@ -597,10 +597,11 @@ export async function refreshProjectList() {
       const createdDate = p.createdAt ? new Date(p.createdAt) : null;
       const date =
         createdDate && !Number.isNaN(createdDate.getTime()) ? createdDate.toLocaleDateString() : "";
+      const name = escapeHtml(p.name);
       item.innerHTML = `
         <span class="project-item-icon">📁</span>
         <div class="project-item-info">
-          <div class="project-item-name">${escapeHtml(p.name)}</div>
+          <div class="project-item-name" title="${name}">${name}</div>
           <div class="project-item-desc">${escapeHtml(p.description || "")}</div>
         </div>
         <span class="project-item-date">${escapeHtml(date)}</span>`;

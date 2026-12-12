@@ -3,6 +3,10 @@ set -euo pipefail
 
 mode_text="${1:-}"
 
+[%=out.startPreserve("#", "", awsRoot.manualRegionId("build-dependencies"), true)%]
+# Add project-specific dependency constraints before Go resolves modules.
+[%=out.stopPreserve()%]
+
 # Keep successfully downloaded modules when a registry connection fails mid-download.
 for dependency_attempt in 1 2 3; do
   if go mod tidy; then

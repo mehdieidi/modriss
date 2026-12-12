@@ -4,6 +4,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+[%=out.startPreserve('#', '', awsRoot.manualRegionId('build-powershell-dependencies'), true)%]
+# Add project-specific dependency constraints before Go resolves modules.
+[%=out.stopPreserve()%]
+
 go mod tidy
 if ($InstallOnly) {
   exit 0

@@ -37,13 +37,17 @@ let expandedEvent = null,
   runScrollContext = "",
   runScrollPositions = new Map();
 const requestDrafts = new Map();
+const fileDrafts = new Map();
+const FILE_LIMIT = 8_000_000;
+let preparingFile = false;
 let storageBrowser = null;
 const host = () => document.getElementById("testEnvironment");
 const base = () => `/projects/${state.project.id}/test-environment`;
 const isAws = () => (state.cloudProvider?.id || "aws") === "aws";
 const isOpen = () => state.activeType === "test" && isAws();
 const running = (job) => ["QUEUED", "RUNNING"].includes(job?.status);
-const busy = () => deploying || (overview?.jobs || []).some(running) || running(activeJob);
+const busy = () =>
+  preparingFile || deploying || (overview?.jobs || []).some(running) || running(activeJob);
 const environmentReady = () => {
   const attempt = (overview?.jobs || []).find((job) => job.kind === "DEPLOY");
   return (
@@ -82,6 +86,115 @@ const badge = (status) =>
   `<span class="te-badge te-${h(String(status || "ready").toLowerCase())}">${h(status || "Ready")}</span>`;
 const button = (key, label, disabled = false, cls = "") =>
   `<button type="button" data-te="${h(key)}" class="te-button ${cls}" ${disabled ? "disabled" : ""}>${h(label)}</button>`;
+
+function chooseFile(key, value) {
+  if (!value) return;
+  if (value.size > FILE_LIMIT) throw new Error("Files are limited to 8 MB.");
+  fileDrafts.set(key, { ...fileDrafts.get(key), file: value });
+}
+
+function encodeFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve({
+        name: file.name,
+        mediaType: file.type || "application/octet-stream",
+        base64: String(reader.result).split(",", 2)[1],
+      });
+    reader.onerror = () => reject(new Error("Could not read the selected file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function filePicker(key) {
+  const file = fileDrafts.get(key)?.file;
+  return `<label class="te-file-picker">Choose file <input type="file" data-te-file="${h(key)}"></label>
+    ${
+      file
+        ? `<span class="te-file-name">${h(file.name)} · ${file.size.toLocaleString()} bytes</span>
+      <button type="button" class="te-button" data-te-remove-file="${h(key)}">Remove</button>`
+        : ""
+    }`;
+}
+
+function signedForm(result) {
+  if (result?.statusCode < 200 || result?.statusCode >= 300 || result?.truncated) return null;
+  try {
+    const form = JSON.parse(result.body);
+    if (
+      typeof form?.url === "string" &&
+      form.fields &&
+      typeof form.fields === "object" &&
+      !Array.isArray(form.fields) &&
+      typeof form.fields.key === "string" &&
+      typeof form.fields.policy === "string"
+    )
+      return form;
+  } catch {
+    // Ordinary HTTP responses have no signed form.
+  }
+  return null;
+}
+
+function readDownload(result) {
+  if (result?.download && typeof result.download.base64 === "string") return result.download;
+  if (result?.truncated || typeof result?.body !== "string") return null;
+  try {
+    const body = JSON.parse(result.body);
+    if (
+      typeof body?.image === "string" &&
+      typeof body.mediaType === "string" &&
+      !body.nextOffset &&
+      !body.offset
+    ) {
+      const extension = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp" };
+      return {
+        base64: body.image,
+        mediaType: body.mediaType,
+        name: "response" + (extension[body.mediaType] || ".bin"),
+      };
+    }
+  } catch {
+    // Leave text and malformed JSON in the response viewer.
+  }
+  return null;
+}
+
+function fileResponse(job) {
+  const result = job.result;
+  const file = readDownload(result);
+  const form = job.action === "request" ? signedForm(result) : null;
+  const uploadReady = environmentReady() && job.deploymentId === overview?.deployment?.id;
+  const signedKey = `signed:${job.id}`;
+  const { download, ...summary } = result;
+  if (file && !download) {
+    const { image, ...metadata } = JSON.parse(result.body);
+    summary.body = json(metadata);
+  }
+  return `${file ? `<div class="te-file-controls">${button("download-response", "Download file")} <span class="te-file-name">${h(file.name)}</span></div>` : ""}
+    ${result.fileTooLarge ? '<p class="te-muted">The response file exceeds the 8 MB download limit.</p>' : ""}
+    ${
+      form && uploadReady
+        ? `<div class="te-file-controls"><span>Signed S3 upload</span>${filePicker(signedKey)}
+      ${button("upload-signed", "Upload file", busy() || !fileDrafts.get(signedKey)?.file)}</div>`
+        : ""
+    }
+    ${dataView(summary)}`;
+}
+
+function saveResponseFile(result) {
+  const file = readDownload(result);
+  if (!file) throw new Error("This response does not contain a complete file.");
+  const content = Uint8Array.from(atob(file.base64), (character) => character.charCodeAt(0));
+  const blob = new Blob([content], { type: file.mediaType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name || "response";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function resources() {
   const deployment = overview?.deployment;
@@ -322,6 +435,8 @@ function resetScope() {
   runScrollPositions.clear();
   selected = action = error = search = "";
   requestDrafts.clear();
+  fileDrafts.clear();
+  preparingFile = false;
   storageBrowser = null;
   resourceTab = "try";
   view = "resources";
@@ -592,6 +707,7 @@ function inspector() {
 function resourceTestView(item) {
   const input = initialInput(action, item);
   const draftKey = json([scope, overview?.deployment?.id, item.id, action]);
+  const fileDraft = fileDrafts.get(draftKey);
   return `<div class="te-resource-test">
     ${item.definition ? `<div class="te-workflow-heading"><strong>Workflow</strong><span>Actual state events appear during execution</span></div><div id="teWorkflow">${workflowView(item)}</div><div id="teStateDetail"></div>` : ""}
     ${item.routes?.length ? `<div class="te-routes" aria-label="API routes">${item.routes.map((route, i) => `<button type="button" data-route="${i}"><b>${h(route.method)}</b> ${h(route.path)}</button>`).join("")}</div>` : ""}
@@ -599,6 +715,18 @@ function resourceTestView(item) {
     <div class="te-invoke-heading"><div class="te-action-field"><span>Action</span><select id="teAction" aria-label="Action">${item.actions.map((value) => `<option value="${value}" ${value === action ? "selected" : ""}>${h(actionLabel(value))}</option>`).join("")}</select></div><span class="te-muted">${action === "peek" ? "Messages remain in the queue; consumers may still receive them." : item.ResourceType === "Script" ? "Runs the deployed script snapshot in an isolated backend container." : "Executes on the backend emulator"}</span></div>
     ${action === "aws-api" ? `<details class="te-properties"><summary>${h(item.sdk.service)} · available AWS operations</summary><p>Choose an operation and its AWS SDK parameters. Requests use this project's Floci account.</p><select id="teSdkOperation" aria-label="AWS SDK operation"><option value="">Choose an operation…</option>${item.sdk.operations.map((operation) => `<option value="${h(operation)}">${h(operation)}</option>`).join("")}</select></details>` : ""}
     ${action !== "inspect" ? `<label class="te-input-label" for="teInput">${action === "request" ? "HTTP request" : "Input"} <span>JSON · editable</span></label><textarea id="teInput" data-project="${h(scope)}" data-draft-key="${h(draftKey)}" class="te-json-input" spellcheck="false" rows="${action === "request" ? 12 : 7}" aria-label="Execution input JSON">${h(requestDrafts.get(draftKey) ?? json(input))}</textarea>` : `<details class="te-properties"><summary>Resource definition</summary><pre>${h(json(item))}</pre></details>`}
+    ${
+      action === "request"
+        ? `<div class="te-file-controls">${filePicker(draftKey)}
+      <label>Send as <select id="teFileMode"><option value="binary">Binary body</option>
+        <option value="multipart" ${fileDraft?.mode === "multipart" ? "selected" : ""}>Multipart form</option></select></label>
+      ${fileDraft?.mode === "multipart" ? `<label>File field <input id="teFileField" value="${h(fileDraft.field ?? "file")}"></label>` : ""}
+      <label>Response <select id="teFileResponseMode"><option value="preview">View response</option>
+        <option value="raw" ${fileDraft?.responseMode === "raw" ? "selected" : ""}>Download response file</option>
+        <option value="json" ${fileDraft?.responseMode === "json" ? "selected" : ""}>Download base64 image from JSON</option></select></label>
+      <small>Attach one file up to 8 MB. Put multipart text fields in the JSON <code>form</code> object.</small></div>`
+        : ""
+    }
     <div class="te-invoke-footer"><label>Requirement / scenario <input id="teScenario" placeholder="e.g. UC-03 · Book a workshop" aria-label="Requirement or scenario" /></label>${button("execute", busy() ? "Operation in progress…" : environmentReady() ? actionLabel(action) : "Redeployment required", busy() || !environmentReady(), "te-primary")}</div></div>`;
 }
 
@@ -991,7 +1119,7 @@ function renderRun() {
         return `<details ${index === expandedEvent ? "open" : ""} data-event="${index}" class="te-event ${/Failed|FAILED|error/.test(event.type + (event.ResourceStatus || "")) ? "te-event-error" : ""}"><summary><span class="te-event-dot"></span><time>${h(event.at ? new Date(event.at * 1000).toLocaleTimeString() : event.timestamp ? new Date(event.timestamp).toLocaleTimeString() : "")}</time><span>${h(title)}</span></summary><pre>${h(json(event))}</pre></details>`;
       })
       .join("") || '<p class="te-muted">Waiting for the backend runner…</p>'
-  }</div></section><section class="te-response"><h3>Response / output</h3>${job.result ? dataView(job.result) : '<p class="te-muted">Output appears when the operation responds.</p>'}${job.input ? `<details><summary>Submitted input</summary><pre>${h(json(job.input))}</pre></details>` : ""}</section></div>
+  }</div></section><section class="te-response"><h3>Response / output</h3>${job.result ? fileResponse(job) : '<p class="te-muted">Output appears when the operation responds.</p>'}${job.input ? `<details><summary>Submitted input</summary><pre>${h(json(job.input))}</pre></details>` : ""}</section></div>
   ${job.eventsTruncated ? '<div class="te-notice">The capture limit was reached. Some observations were omitted.</div>' : ""}</section>`;
   const list = node.querySelector(".te-event-list");
   if (list) {
@@ -1064,6 +1192,13 @@ async function submit(payload, { storageBrowse: isStorageBrowse = false, scroll 
 async function onClick(event) {
   const target = event.target.closest("button, [data-state]");
   if (!target) return;
+  if (target.dataset.teRemoveFile) {
+    const key = target.dataset.teRemoveFile;
+    const { file, ...options } = fileDrafts.get(key) || {};
+    fileDrafts.set(key, options);
+    render();
+    return;
+  }
   if (target.dataset.workflowZoom) {
     if (target.dataset.workflowZoom === "reset") workflowZoom = 1;
     else
@@ -1171,7 +1306,11 @@ async function onClick(event) {
     const route = resource().routes[Number(target.dataset.route)];
     resourceTab = "try";
     const value = apiRequestExample(resource(), route);
-    requestDrafts.set(json([scope, overview?.deployment?.id, selected, action]), json(value));
+    const draftKey = json([scope, overview?.deployment?.id, selected, action]);
+    const input = document.getElementById("teInput");
+    if (input?.dataset.draftKey === draftKey) input.value = json(value);
+    requestDrafts.set(draftKey, json(value));
+    fileDrafts.delete(draftKey);
     render();
     return;
   }
@@ -1266,18 +1405,70 @@ async function onClick(event) {
         break;
       }
       case "execute": {
-        const input =
-          action === "inspect" ? {} : JSON.parse(document.getElementById("teInput").value);
+        if (busy() || !environmentReady()) break;
+        const draft = document.getElementById("teInput");
+        const input = action === "inspect" ? {} : JSON.parse(draft.value);
         if (!input || typeof input !== "object" || Array.isArray(input))
           throw new Error("Input must be a JSON object.");
-        await submit({
+        const payload = {
           kind: resource().ResourceType === "Script" ? "SCRIPT" : "EXECUTE",
           deploymentId: overview.deployment.id,
           resourceId: selected,
           action,
           input,
           scenario: document.getElementById("teScenario").value.trim(),
+        };
+        const fileDraft = fileDrafts.get(draft?.dataset.draftKey);
+        if (action === "request" && fileDraft?.responseMode === "json")
+          input.downloadJsonFile = true;
+        if (action === "request" && fileDraft?.responseMode === "raw") input.downloadRawFile = true;
+        if (action === "request" && fileDraft?.file) {
+          if (input.body != null)
+            throw new Error("Remove body from the request JSON before sending an attached file.");
+          const currentGeneration = generation;
+          preparingFile = target.disabled = true;
+          try {
+            input.file = {
+              ...(await encodeFile(fileDraft.file)),
+              mode: fileDraft.mode || "binary",
+              field: fileDraft.field || "file",
+            };
+          } finally {
+            if (generation === currentGeneration) preparingFile = target.disabled = false;
+          }
+          if (generation !== currentGeneration) break;
+        }
+        await submit(payload);
+        break;
+      }
+      case "upload-signed": {
+        if (busy() || !environmentReady()) break;
+        const job = activeJob;
+        if (job?.deploymentId !== overview?.deployment?.id) break;
+        const form = signedForm(job?.result);
+        const file = fileDrafts.get(`signed:${job.id}`)?.file;
+        if (!form || !file) break;
+        const currentGeneration = generation;
+        preparingFile = target.disabled = true;
+        let attachment;
+        try {
+          attachment = await encodeFile(file);
+        } finally {
+          if (generation === currentGeneration) preparingFile = target.disabled = false;
+        }
+        if (generation !== currentGeneration) break;
+        await submit({
+          kind: "EXECUTE",
+          deploymentId: job.deploymentId,
+          resourceId: job.resourceId,
+          action: "request",
+          scenario: "Upload file to signed S3 form",
+          input: { signedUpload: form, file: attachment },
         });
+        break;
+      }
+      case "download-response": {
+        saveResponseFile(activeJob?.result);
         break;
       }
       case "export": {
@@ -1304,6 +1495,27 @@ async function onClick(event) {
 }
 
 async function onChange(event) {
+  const fileKey = event.target.dataset.teFile;
+  if (fileKey) {
+    try {
+      chooseFile(fileKey, event.target.files[0]);
+      error = "";
+    } catch (failure) {
+      error = failure.message;
+    }
+    render();
+    return;
+  }
+  if (["teFileMode", "teFileField", "teFileResponseMode"].includes(event.target.id)) {
+    const key = document.getElementById("teInput")?.dataset.draftKey;
+    const draft = { ...fileDrafts.get(key) };
+    if (event.target.id === "teFileMode") draft.mode = event.target.value;
+    if (event.target.id === "teFileField") draft.field = event.target.value;
+    if (event.target.id === "teFileResponseMode") draft.responseMode = event.target.value;
+    if (key) fileDrafts.set(key, draft);
+    if (event.target.id === "teFileMode") render();
+    return;
+  }
   if (event.target.id === "teStoragePageSize") {
     storageBrowser.pageSize = Number(event.target.value);
     resetStoragePages();

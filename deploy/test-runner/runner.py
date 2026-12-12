@@ -14,6 +14,8 @@ import sys
 import time
 import traceback
 from urllib.parse import quote, urlencode, urlparse, unquote
+import urllib.error
+import urllib.request
 import zipfile
 
 import boto3
@@ -30,6 +32,9 @@ from botocore.exceptions import (
     ReadTimeoutError,
 )
 import yaml
+from file_transfers import (
+    collect_json_file, decode_bytes, describe_response, file_type, multipart, signed_destination,
+)
 from template_validation import (
     apply_floci_test_profile,
     validate_templates,
@@ -66,6 +71,25 @@ def clean(value):
 
 def emit(kind, **data):
     print(json.dumps({"type": kind, "at": time.time(), **clean(data)}, default=str), flush=True)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def open_http(opener, url, body, headers, method):
+    try:
+        return opener.open(urllib.request.Request(url, body, headers, method=method), timeout=120)
+    except urllib.error.HTTPError as error:
+        return error
+
+
+def checked_response(result):
+    if result["statusCode"] >= 400:
+        emit("result", result=result)
+        raise RuntimeError(f"API returned HTTP {result['statusCode']}")
+    return result
 
 
 class Worker:
@@ -1103,8 +1127,20 @@ class Worker:
         emit("result", result=result)
 
     def http(self, resource, data):
-        import urllib.request
-        import urllib.error
+        # Never follow redirects, including those returned by the signed upload.
+        opener = urllib.request.build_opener(NoRedirect())
+        signed = data.get("signedUpload")
+        upload = data.get("file")
+        if signed is not None:
+            if not isinstance(signed, dict) or not isinstance(upload, dict) or not isinstance(signed.get("url"), str):
+                raise ValueError("A signed upload needs a signed form and a file.")
+            if not isinstance(signed.get("fields"), dict):
+                raise ValueError("A signed upload needs the returned form fields.")
+            url = signed_destination(signed["url"], self.endpoint, self.resources)
+            body, content_type = multipart(signed["fields"], upload)
+            emit("stage", title="POST signed upload to S3", url=url)
+            with open_http(opener, url, body, {"Content-Type": content_type}, "POST") as response:
+                return checked_response(describe_response(response, urlparse(url).path))
         api_id = resource["PhysicalResourceId"]
         stage = data.get("stage", next(iter(resource.get("stages", [])), "Prod"))
         path = data.get("path", "/")
@@ -1119,48 +1155,56 @@ class Worker:
             url = f"{self.endpoint}/restapis/{quote(api_id, safe='')}/{quote(stage, safe='')}/_user_request_{path}"
         else:
             url = f"{self.endpoint}/execute-api/{quote(api_id, safe='')}/{quote(stage, safe='')}{path}"
-        if data.get("query"):
-            url += "?" + urlencode(data["query"])
         method = data.get("method", "GET").upper()
         if method not in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
             raise ValueError("Invalid HTTP method")
         body = data.get("body")
         body = (body if isinstance(body, str) else json.dumps(body)).encode() if body is not None else None
-        headers = {"Content-Type": "application/json", **data.get("headers", {}),
+        headers = {**data.get("headers", {}),
                    "X-Modriss-Test-Run": self.request["jobId"]}
+        if upload is not None:
+            if not isinstance(upload, dict) or method in ("GET", "HEAD") or body is not None:
+                raise ValueError("Use the file as the only request body on a method that accepts a body.")
+            mode = upload.get("mode")
+            if mode == "multipart":
+                body, content_type = multipart(data.get("form", {}), upload, upload.get("field", "file"))
+                headers = {key: value for key, value in headers.items() if key.lower() != "content-type"}
+                headers["Content-Type"] = content_type
+            elif mode == "binary":
+                body = decode_bytes(upload.get("base64"))
+                if not any(key.lower() == "content-type" for key in headers):
+                    headers["Content-Type"] = file_type(upload.get("mediaType"))
+            else:
+                raise ValueError("Choose a binary or multipart request body.")
+        if not any(key.lower() == "content-type" for key in headers):
+            headers["Content-Type"] = "application/json"
         # Application requests preserve the caller's headers, including missing Authorization.
         # Only management SDK calls use AWS signing. The dedicated emulator's default account
         # selects this project without changing the application's authentication contract.
         authentication = data.get("auth", "application")
         if authentication not in ("application", "aws-iam"):
             raise ValueError("API auth must be application or aws-iam")
-        if authentication == "aws-iam":
-            if any(name.lower() == "authorization" for name in headers):
-                raise ValueError("AWS IAM signing cannot be combined with a supplied Authorization header")
-            signed = AWSRequest(method=method, url=url, data=body, headers=headers)
-            # The runner's 12-digit access key selects a project account for AWS
-            # management calls, but Floci's API Gateway IAM verifier requires a
-            # registered key. Its built-in test/test key resolves to the dedicated
-            # instance's FLOCI_DEFAULT_ACCOUNT_ID, which the deploy check verifies.
-            SigV4Auth(Credentials("test", "test"), "execute-api", self.region).add_auth(signed)
-            headers = dict(signed.headers)
-        emit("stage", title=f"{method} {path}", url=url)
-        # No redirects: a project API cannot turn this proxy into an arbitrary HTTP client.
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *args, **kwargs):
-                return None
-        opener = urllib.request.build_opener(NoRedirect())
-        try:
-            response = opener.open(urllib.request.Request(url, body, headers, method=method), timeout=120)
-        except urllib.error.HTTPError as error:
-            response = error
-        content = response.read(1000001)
-        result = {"statusCode": response.code, "headers": dict(response.headers),
-                  "body": content[:1000000].decode(errors="replace"), "truncated": len(content) > 1000000}
-        if response.code >= 400:
-            emit("result", result=result)
-            raise RuntimeError(f"API returned HTTP {response.code}")
-        return result
+        query = data.get("query") or {}
+
+        def send(parameters):
+            target = url + ("?" + urlencode(parameters) if parameters else "")
+            outgoing = headers
+            if authentication == "aws-iam":
+                if any(name.lower() == "authorization" for name in headers):
+                    raise ValueError("AWS IAM signing cannot be combined with a supplied Authorization header")
+                signed_request = AWSRequest(method=method, url=target, data=body, headers=headers)
+                # Floci's built-in signing key resolves to the verified project account.
+                SigV4Auth(Credentials("test", "test"), "execute-api", self.region).add_auth(signed_request)
+                outgoing = dict(signed_request.headers)
+            emit("stage", title=f"{method} {path}", url=target)
+            return open_http(opener, target, body, outgoing, method)
+
+        if data.get("downloadJsonFile"):
+            if method != "GET" or body is not None:
+                raise ValueError("JSON file downloads require a GET request without a body.")
+            return checked_response(collect_json_file(lambda offset: send({**query, "offset": offset}), path))
+        with send(query) as response:
+            return checked_response(describe_response(response, path, force_file=bool(data.get("downloadRawFile"))))
 
     def observe(self):
         """Fetch live histories or downstream logs, bounded and explicitly scoped to this deployment."""
