@@ -72,23 +72,17 @@ context PIM!Function {
   }
 }
 
-/** Validates Trigger elements. */
-context PIM!Trigger {
 
-  /** Checks that exactly one invocation target. */
+context PIM!Trigger {
   constraint ExactlyOneInvocationTarget {
     check : (self.`function`.isDefined() and self.startsWorkflow.isUndefined()) or
       (self.`function`.isUndefined() and self.startsWorkflow.isDefined())
     message : "[PIM-TRIGGER-000] Trigger '" + self.displayName() + "' must target exactly one function or workflow."
   }
-
-  /** Checks that trigger targets function or workflow. */
   constraint TriggerTargetsFunctionOrWorkflow {
     check : self.`function`.isDefined() or self.startsWorkflow.isDefined()
     message : "[PIM-TRIGGER-001] Trigger '" + self.displayName() + "' does not invoke a function or start a workflow. Fix: contain it under Function.triggers or set startsWorkflow."
   }
-
-  /** Advises that disabled trigger should explain why. */
   critique DisabledTriggerShouldExplainWhy {
     guard : self.enabled.isDefined() and not self.enabled
     check : self.rationale.hasText() or self.reviewNotes.hasText()

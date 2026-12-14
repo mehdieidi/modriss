@@ -1,4 +1,5 @@
 """Focused worker checks; run inside the worker image with this directory mounted read-only."""
+import base64
 import contextlib
 import io
 import json
@@ -10,6 +11,7 @@ from unittest.mock import patch, MagicMock
 import zipfile
 
 from runner import CfnLoader, Worker
+from file_transfers import FILE_LIMIT
 from botocore.exceptions import ClientError
 import yaml
 
@@ -17,6 +19,40 @@ import yaml
 class WorkerTest(unittest.TestCase):
     def worker(self, **request):
         return Worker({"accountId": "123456789012", "projectId": "project", "jobId": "job", **request})
+
+    def test_s3_object_preview_and_download_keep_the_original_bytes(self):
+        worker = self.worker(action="get")
+        for key, media_type, content in (
+            ("receipts/order.json", "application/json", b'{"id":"order"}'),
+            ("images/photo.png", "image/png", b"\x00\xff\x80"),
+        ):
+            with self.subTest(key=key), patch("runner.emit"):
+                stream = io.BytesIO(content)
+                worker.call = MagicMock(return_value={
+                    "Body": stream, "ContentLength": len(content), "ContentType": media_type,
+                })
+                result = worker.read_object("bucket", key)
+                worker.call.assert_called_once_with("s3", "get_object", Bucket="bucket", Key=key)
+                self.assertTrue(stream.closed)
+                self.assertEqual(result["download"]["name"], key.split("/")[-1])
+                self.assertEqual(base64.b64decode(result["download"]["base64"]), content)
+                if media_type == "application/json":
+                    self.assertEqual(result["Body"], content.decode())
+                else:
+                    self.assertNotIn("Body", result)
+
+    def test_oversized_s3_objects_return_a_preview_without_a_partial_download(self):
+        worker = self.worker(action="get")
+        worker.call = MagicMock(return_value={
+            "Body": io.BytesIO(b"a" * 100_000), "ContentLength": FILE_LIMIT + 1,
+            "ContentType": "text/plain",
+        })
+        with patch("runner.emit"):
+            result = worker.read_object("bucket", "large.txt")
+        self.assertTrue(result["fileTooLarge"])
+        self.assertTrue(result["previewTruncated"])
+        self.assertTrue(result["Body"])
+        self.assertNotIn("download", result)
 
     def test_relational_query_uses_saved_database_identity_and_retains_parameters(self):
         database = {"id":"database", "PhysicalResourceId":"database", "ResourceType":"AWS::RDS::DBCluster",

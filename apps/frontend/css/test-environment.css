@@ -60,6 +60,7 @@
   position: absolute;
   inset: 0;
   overflow: auto;
+  overflow-anchor: none;
   padding: 28px 32px 48px;
   color: var(--text);
   background: var(--bg);
@@ -640,7 +641,8 @@ html.light .test-environment {
   background: #c8494920;
 }
 .te-running,
-.te-queued {
+.te-queued,
+.te-cancelling {
   color: #dbac63;
   background: #c49a4d20;
 }
@@ -1721,13 +1723,57 @@ html.light .test-environment {
   min-width: 0;
 }
 
+.te-request-file-controls {
+  align-items: flex-end;
+}
+
+.te-request-file-controls label:not(.te-file-picker) {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.te-request-file-controls .te-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.te-request-file-controls .te-file-name {
+  align-self: center;
+}
+
 .te-file-controls input,
 .te-file-controls select {
   max-width: 100%;
 }
 
+.te-file-picker {
+  position: relative;
+  width: fit-content;
+}
+
 .te-file-picker input[type="file"] {
-  width: min(230px, 100%);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.te-file-picker:focus-within .te-button {
+  outline: 2px solid var(--te-accent);
+  outline-offset: 2px;
+}
+
+.te-file-picker:has(:disabled) {
+  opacity: 0.55;
+}
+
+.te-file-picker input:disabled {
+  cursor: default;
 }
 
 .te-file-controls small {

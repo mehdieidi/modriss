@@ -2,6 +2,7 @@
 
 import base64
 import copy
+from contextlib import closing
 import hashlib
 import io
 import json
@@ -33,7 +34,8 @@ from botocore.exceptions import (
 )
 import yaml
 from file_transfers import (
-    collect_json_file, decode_bytes, describe_response, file_type, multipart, signed_destination,
+    FILE_LIMIT, collect_json_file, decode_bytes, describe_response, download_data,
+    file_type, filename, is_textual, multipart, signed_destination,
 )
 from template_validation import (
     apply_floci_test_profile,
@@ -41,6 +43,8 @@ from template_validation import (
     validate_emulator_compatibility,
     order_templates,
 )
+
+OBJECT_PREVIEW_LIMIT = 64_000
 
 
 class CfnLoader(yaml.SafeLoader):
@@ -118,11 +122,14 @@ class Worker:
             # resources such as RDS. Retrying a timed-out CreateStack is unsafe: the first
             # request may have been accepted, and the retry then fails with AlreadyExists.
             # Make one transport attempt and recover the stack's state explicitly below.
-            retries = {"total_max_attempts": 1} if service == "cloudformation" else {"max_attempts": 1}
+            object_read = service == "s3" and self.request.get("action") == "get"
+            retries = ({"total_max_attempts": 1} if object_read or service in ("cloudformation", "sts")
+                       else {"max_attempts": 1})
+            read_timeout = 10 if service == "sts" else 15 if object_read else 125
             self.clients[service] = self.session.client(
                 service, endpoint_url=self.endpoint,
-                config=Config(connect_timeout=5, read_timeout=125,
-                              retries=retries, s3={"addressing_style": "path"}))
+                config=Config(connect_timeout=5, read_timeout=read_timeout, retries=retries,
+                              s3={"addressing_style": "path"}))
         return self.clients[service]
 
     @staticmethod
@@ -977,6 +984,35 @@ class Worker:
         return self.call("logs", "filter_log_events", logGroupName=group, limit=200,
                          startTime=self.request.get("input", {}).get("since", 0))
 
+    def read_object(self, bucket, key):
+        if not isinstance(key, str) or not key:
+            raise ValueError("Enter the full S3 object key.")
+        try:
+            result = self.call("s3", "get_object", Bucket=bucket, Key=key)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                raise ValueError(f'Object "{key}" was not found in bucket "{bucket}".') from error
+            raise
+
+        emit("stage", title="Reading object contents", key=key)
+        media_type = result.get("ContentType", "").split(";", 1)[0].strip().lower()
+        textual = (bool(media_type) and is_textual(media_type)
+                   or key.lower().endswith((".txt", ".json", ".csv", ".xml", ".log", ".md")))
+        too_large = result.get("ContentLength", 0) > FILE_LIMIT
+        with closing(result.pop("Body")) as stream:
+            if too_large:
+                body = stream.read(OBJECT_PREVIEW_LIMIT + 1) if textual else b""
+            else:
+                body = stream.read(FILE_LIMIT + 1)
+        result["key"] = key
+        if textual:
+            result["Body"] = body[:OBJECT_PREVIEW_LIMIT].decode(errors="replace")
+            result["previewTruncated"] = len(body) > OBJECT_PREVIEW_LIMIT
+        result["fileTooLarge"] = result["truncated"] = too_large or len(body) > FILE_LIMIT
+        if not result["fileTooLarge"]:
+            result["download"] = download_data(body, media_type, filename(key, "object"))
+        return result
+
     def execute(self):
         resource = self.resource()
         action = self.request["action"]
@@ -1090,11 +1126,7 @@ class Worker:
                                    Prefix=data.get("prefix", ""),
                                    **({"ContinuationToken": data["cursor"]} if data.get("cursor") else {}))
             elif action == "get":
-                result = self.call("s3", "get_object", Bucket=physical, Key=data["key"])
-                body = result["Body"].read(1000001)
-                result["Body"] = body[:1000000].decode(errors="replace")
-                result["BodyBase64"] = base64.b64encode(body[:1000000]).decode()
-                result["truncated"] = len(body) > 1000000
+                result = self.read_object(physical, data.get("key"))
             elif action == "put":
                 result = self.call("s3", "put_object", Bucket=physical, Key=data["key"],
                                    Body=data.get("body", "").encode(), ContentType=data.get("contentType", "text/plain"))
@@ -1274,11 +1306,13 @@ class Worker:
             raise ValueError("The backend endpoint did not return a valid Floci health response")
         emit("emulator-health", title="Floci " + health["version"], health=health)
         self.emulator_version = health["version"]
+        emit("stage", title="Verifying Floci account")
         identity = self.call("sts", "get_caller_identity")
         if identity.get("Account") != self.account:
             raise ValueError("The emulator did not select this project's account namespace")
         unsigned_sts = self.session.client("sts", endpoint_url=self.endpoint,
-                                          config=Config(signature_version=UNSIGNED, connect_timeout=5, read_timeout=10))
+                                          config=Config(signature_version=UNSIGNED, connect_timeout=5, read_timeout=10,
+                                                        retries={"total_max_attempts": 1}))
         if unsigned_sts.get_caller_identity().get("Account") != self.account:
             raise ValueError("This job requires a dedicated Floci instance with the project's default account. Redeploy first.")
         kind = self.request["kind"]

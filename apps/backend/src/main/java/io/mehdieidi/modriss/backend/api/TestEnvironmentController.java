@@ -42,6 +42,14 @@ public class TestEnvironmentController {
     return testing.get(auth.user(token), projectId, id);
   }
 
+  @PostMapping("/jobs/{id}/cancel")
+  public ObjectNode cancel(
+      @RequestHeader("X-Auth-Token") String token,
+      @PathVariable String projectId,
+      @PathVariable String id) {
+    return testing.cancel(auth.user(token), projectId, id);
+  }
+
   @GetMapping(value = "/jobs/{id}/evidence", produces = "application/json")
   public org.springframework.http.ResponseEntity<ObjectNode> evidence(
       @RequestHeader("X-Auth-Token") String token,

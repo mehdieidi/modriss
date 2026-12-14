@@ -37,17 +37,20 @@ let expandedEvent = null,
   runScrollContext = "",
   runScrollPositions = new Map();
 const requestDrafts = new Map();
+const resourceActions = new Map();
 const fileDrafts = new Map();
 const FILE_LIMIT = 8_000_000;
 let preparingFile = false;
-let storageBrowser = null;
+let submitting = false;
+let cancellingJobId = null;
+const storageBrowsers = new Map();
 const host = () => document.getElementById("testEnvironment");
 const base = () => `/projects/${state.project.id}/test-environment`;
 const isAws = () => (state.cloudProvider?.id || "aws") === "aws";
 const isOpen = () => state.activeType === "test" && isAws();
 const running = (job) => ["QUEUED", "RUNNING"].includes(job?.status);
-const busy = () =>
-  preparingFile || deploying || (overview?.jobs || []).some(running) || running(activeJob);
+const currentJob = () => overview?.jobs?.find(running) || (running(activeJob) ? activeJob : null);
+const busy = () => preparingFile || submitting || deploying || Boolean(currentJob());
 const environmentReady = () => {
   const attempt = (overview?.jobs || []).find((job) => job.kind === "DEPLOY");
   return (
@@ -87,6 +90,27 @@ const badge = (status) =>
 const button = (key, label, disabled = false, cls = "") =>
   `<button type="button" data-te="${h(key)}" class="te-button ${cls}" ${disabled ? "disabled" : ""}>${h(label)}</button>`;
 
+const resourceDraftKey = (id = selected) => json([overview?.deployment?.id, id]);
+const inputDraftKey = (name = action) => json([resourceDraftKey(), name]);
+
+function saveInput(input) {
+  if (input?.dataset.project === scope && input.dataset.draftKey)
+    requestDrafts.set(input.dataset.draftKey, input.value);
+}
+
+function setInput(name, value) {
+  const key = inputDraftKey(name);
+  const input = host()?.querySelector("#teInput");
+  if (input?.dataset.draftKey === key) input.value = value;
+  requestDrafts.set(key, value);
+}
+
+function cancelButton(job = currentJob()) {
+  if (!running(job) || job.kind === "DEPLOY") return "";
+  const cancelling = job.cancelRequested || cancellingJobId === job.id;
+  return button("cancel", cancelling ? "Cancelling…" : "Cancel request", cancelling);
+}
+
 function chooseFile(key, value) {
   if (!value) return;
   if (value.size > FILE_LIMIT) throw new Error("Files are limited to 8 MB.");
@@ -109,13 +133,17 @@ function encodeFile(file) {
 
 function filePicker(key) {
   const file = fileDrafts.get(key)?.file;
-  return `<label class="te-file-picker">Choose file <input type="file" data-te-file="${h(key)}"></label>
+  return `${fileChooser(`data-te-file="${h(key)}"`, "Choose file")}
     ${
       file
         ? `<span class="te-file-name">${h(file.name)} · ${file.size.toLocaleString()} bytes</span>
       <button type="button" class="te-button" data-te-remove-file="${h(key)}">Remove</button>`
         : ""
     }`;
+}
+
+function fileChooser(attributes, label) {
+  return `<label class="te-file-picker"><input type="file" ${attributes}><span class="te-button">${h(label)}</span></label>`;
 }
 
 function signedForm(result) {
@@ -163,6 +191,8 @@ function readDownload(result) {
 
 function fileResponse(job) {
   const result = job.result;
+  if (job.action === "get" && (result.key || typeof result.BodyBase64 === "string"))
+    return objectResponse(job);
   const file = readDownload(result);
   const form = job.action === "request" ? signedForm(result) : null;
   const uploadReady = environmentReady() && job.deploymentId === overview?.deployment?.id;
@@ -183,8 +213,38 @@ function fileResponse(job) {
     ${dataView(summary)}`;
 }
 
-function saveResponseFile(result) {
-  const file = readDownload(result);
+function objectResponse(job) {
+  const {
+    Body,
+    BodyBase64,
+    download,
+    ResponseMetadata,
+    fileTooLarge,
+    previewTruncated,
+    truncated,
+    ...metadata
+  } = job.result;
+  const file = objectDownload(job);
+  return `<div class="te-file-controls"><strong>${h(metadata.key || job.input?.key || "Object")}</strong>
+    <span class="te-muted">${h(metadata.ContentType || "application/octet-stream")}${metadata.ContentLength == null ? "" : ` · ${Number(metadata.ContentLength).toLocaleString()} bytes`}</span>
+    ${file ? button("download-response", "Download object", false, "te-primary") : ""}</div>
+    ${fileTooLarge ? '<p class="te-muted">This object exceeds the 8 MB download limit.</p>' : BodyBase64 && truncated ? '<p class="te-muted">Read the object again to request a complete download.</p>' : ""}
+    ${typeof Body === "string" ? `<h3>Content preview</h3>${previewTruncated || (BodyBase64 && truncated) ? '<p class="te-muted">Preview truncated.</p>' : ""}<pre>${h(Body || "(Empty object)")}</pre>` : ""}
+    <details><summary>Object metadata</summary>${dataView(metadata)}</details>`;
+}
+
+function objectDownload(job) {
+  if (!job?.result) return null;
+  const { BodyBase64, truncated, ContentType } = job.result;
+  if (job.action === "get" && typeof BodyBase64 === "string" && !truncated) {
+    const name = job.input?.key?.split("/").at(-1) || "object";
+    return { base64: BodyBase64, name, mediaType: ContentType };
+  }
+  return readDownload(job.result);
+}
+
+function saveResponseFile(job) {
+  const file = objectDownload(job);
   if (!file) throw new Error("This response does not contain a complete file.");
   const content = Uint8Array.from(atob(file.base64), (character) => character.charCodeAt(0));
   const blob = new Blob([content], { type: file.mediaType });
@@ -222,14 +282,9 @@ function canBrowseStorage(item) {
 }
 
 function ensureStorageBrowser(item) {
-  if (
-    storageBrowser?.resourceId === item.id &&
-    storageBrowser?.deploymentId === overview?.deployment?.id
-  )
-    return storageBrowser;
-  storageBrowser = {
-    resourceId: item.id,
-    deploymentId: overview?.deployment?.id,
+  const key = resourceDraftKey(item.id);
+  if (storageBrowsers.has(key)) return storageBrowsers.get(key);
+  const browser = {
     table: item.database?.tables?.[0]?.name || "",
     prefix: "",
     pageSize: 25,
@@ -238,15 +293,15 @@ function ensureStorageBrowser(item) {
     hasLoaded: false,
     job: null,
   };
-  return storageBrowser;
+  storageBrowsers.set(key, browser);
+  return browser;
 }
 
-function resetStoragePages() {
-  if (!storageBrowser) return;
-  storageBrowser.page = 0;
-  storageBrowser.cursors = [null];
-  storageBrowser.hasLoaded = false;
-  storageBrowser.job = null;
+function resetStoragePages(browser) {
+  browser.page = 0;
+  browser.cursors = [null];
+  browser.hasLoaded = false;
+  browser.job = null;
 }
 
 function decodeDynamoValue(value) {
@@ -388,7 +443,7 @@ async function loadStoragePage(page, cursor = null) {
       input,
       scenario: `Browse ${item.name} · page ${page + 1}`,
     },
-    { storageBrowse: true, scroll: false },
+    { storageBrowse: browser },
   );
 }
 
@@ -435,9 +490,11 @@ function resetScope() {
   runScrollPositions.clear();
   selected = action = error = search = "";
   requestDrafts.clear();
+  resourceActions.clear();
   fileDrafts.clear();
-  preparingFile = false;
-  storageBrowser = null;
+  preparingFile = submitting = false;
+  cancellingJobId = null;
+  storageBrowsers.clear();
   resourceTab = "try";
   view = "resources";
   filter = "All";
@@ -460,7 +517,7 @@ async function refresh({ quiet = false } = {}) {
     const result = await api(base());
     if (scope !== project || generation !== token) return;
     overview = result;
-    if (!selected || !resources().some((item) => item.id === selected))
+    if (!selected || !resources().some((item) => item.id === selected)) {
       selected =
         resources().find((item) => resourceGroup(item) === "APIs")?.id ||
         resources().find((item) =>
@@ -468,17 +525,21 @@ async function refresh({ quiet = false } = {}) {
         )?.id ||
         resources()[0]?.id ||
         "";
+      action = resourceActions.get(resourceDraftKey()) || "";
+    }
     error = "";
-    const job = (overview.jobs || []).find(running);
-    if (job && !running(activeJob)) {
-      const detail = await api(`${base()}/jobs/${job.id}`);
-      if (scope === project && generation === token) activeJob = detail;
+    const id = (running(activeJob) ? activeJob : !activeJob && currentJob())?.id;
+    if (id) {
+      const detail = await api(`${base()}/jobs/${id}`);
+      if (scope === project && generation === token) updateJob(detail, !activeJob);
     }
   } catch (failure) {
-    if (scope === project) error = failure.message;
+    if (scope === project && generation === token) error = failure.message;
   } finally {
-    if (scope === project) {
+    if (scope === project && generation === token) {
       loading = false;
+      deploying = currentJob()?.kind === "DEPLOY";
+      renderTestControls();
       render();
       schedule();
     }
@@ -495,6 +556,10 @@ export async function openTestEnvironment() {
     node.addEventListener("click", (event) => void onClick(event));
     node.addEventListener("change", onChange);
     node.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && event.target.matches("input#teInput")) {
+        event.preventDefault();
+        node.querySelector('[data-te="execute"]')?.click();
+      }
       if ((event.key === "Enter" || event.key === " ") && event.target.matches("[data-state]")) {
         event.preventDefault();
         void onClick(event);
@@ -505,11 +570,12 @@ export async function openTestEnvironment() {
         search = event.target.value;
         renderResourceList();
       }
-      if (event.target.id === "teStoragePrefix" && storageBrowser)
-        storageBrowser.prefix = event.target.value;
+      if (event.target.id === "teStoragePrefix")
+        ensureStorageBrowser(resource()).prefix = event.target.value;
+      if (event.target.id === "teInput") saveInput(event.target);
     });
   }
-  await refresh();
+  await refresh({ quiet: Boolean(overview) });
 }
 
 async function showDeployment() {
@@ -526,31 +592,43 @@ async function showDeployment() {
 
 function schedule() {
   clearTimeout(timer);
-  if (!isOpen() || !running(activeJob)) return;
+  if (!isOpen() || !currentJob()) return;
   timer = setTimeout(() => void poll(), 1000);
 }
 
+function updateJob(result, show = false) {
+  const index = overview.jobs.findIndex((job) => job.id === result.id);
+  const { input, events, result: output, ...summary } = result;
+  if (index >= 0) overview.jobs[index] = summary;
+  else overview.jobs.unshift(summary);
+  if (show || activeJob?.id === result.id) activeJob = result;
+  const browser = storageBrowsers.get(json([result.deploymentId, result.resourceId]));
+  if (browser?.job?.id === result.id) browser.job = result;
+}
+
 async function poll() {
-  if (!isOpen() || !activeJob) return;
+  const job = currentJob();
+  if (!isOpen() || !job) return;
   const project = scope,
-    id = activeJob.id;
+    token = generation;
   try {
-    const result = await api(`${base()}/jobs/${id}`);
-    if (scope !== project || activeJob?.id !== id) return;
-    activeJob = result;
-    if (storageBrowser?.job?.id === id) {
-      storageBrowser.job = result;
-      renderStorageBrowser();
-    }
-    renderRun();
+    const result = await api(`${base()}/jobs/${job.id}`);
+    if (scope !== project || generation !== token || currentJob()?.id !== job.id) return;
+    if (running(result) && currentJob().cancelRequested) result.cancelRequested = true;
+    updateJob(result);
     if (!running(result)) {
       deploying = false;
       renderTestControls();
       await refresh({ quiet: true });
-    } else schedule();
+    } else {
+      if (activeJob?.id === result.id) renderRun();
+      schedule();
+    }
   } catch (failure) {
+    if (scope !== project || generation !== token) return;
     error = failure.message;
     render();
+    schedule();
   }
 }
 
@@ -559,9 +637,9 @@ function render() {
   const previousScrollTop = host().scrollTop;
   captureEventScroll(host());
   captureRunScroll(host());
-  const previous = document.getElementById("teInput");
-  if (previous?.dataset.project === scope && previous.dataset.draftKey)
-    requestDrafts.set(previous.dataset.draftKey, previous.value);
+  const previousInput = host().querySelector("#teInput");
+  saveInput(previousInput);
+  const restoreInputFocus = previousInput && previousInput === document.activeElement;
   const deployment = overview?.deployment;
   const list = resources();
   const groups = ["Functions", "APIs", "Workflows", "Storage", "Events", "Scripts"];
@@ -572,7 +650,7 @@ function render() {
   const changedEnvironment = deployment && !environmentReady();
   host().innerHTML = `<div class="te-header">
     <div><div class="te-eyebrow"><span class="te-status-dot"></span> AWS · FLOCI EMULATOR</div><h1>Test environment</h1><p>Execute the deployed project and inspect its responses, data, and execution history.</p></div>
-    <div class="te-header-actions">${button("refresh", "Refresh", loading || busy())}${button("deployment", deployment ? "Redeploy project" : "Deploy project", busy(), "te-primary")}</div>
+    <div class="te-header-actions">${cancelButton()}${button("refresh", "Refresh", loading || busy())}${button("deployment", deployment ? "Redeploy project" : "Deploy project", busy(), "te-primary")}</div>
   </div>
   <div class="te-context"><span>${h(state.project?.name || "Choose a project")}</span><span>${h(overview?.region || "us-east-1")}</span><span>Account ${h(overview?.accountId || "—")}</span>${deployment ? `<span>Snapshot ${h(deployment.sourceHash?.slice(0, 10))}</span>${badge(changedEnvironment ? "REDEPLOY REQUIRED" : "DEPLOYED")}` : badge("NOT DEPLOYED")}</div>
   ${error ? `<div class="te-alert" role="alert">${h(error)}</div>` : ""}
@@ -591,8 +669,15 @@ function render() {
     .join("")}</nav>
   <div class="te-content">${loading && !overview ? '<div class="te-empty" role="status">Loading your test environment…</div>' : view === "deployment" ? deploymentView() : view === "runs" ? historyView() : resourcesView()}</div>`;
   enhanceSelects(host());
-  host().scrollTop = previousScrollTop;
   renderRun();
+  if (restoreInputFocus) {
+    const input = host().querySelector("#teInput");
+    if (input?.dataset.draftKey === previousInput.dataset.draftKey) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(previousInput.selectionStart, previousInput.selectionEnd);
+    }
+  }
+  host().scrollTop = previousScrollTop;
 }
 
 function eventListIsAtBottom(list) {
@@ -648,12 +733,6 @@ function restoreRunScroll(root) {
   }
 }
 
-function scrollToLatestRun() {
-  requestAnimationFrame(() =>
-    document.getElementById("teRun")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-  );
-}
-
 function resourcesView() {
   if (!overview?.deployment)
     return `<div class="te-empty"><div class="te-empty-mark">▷</div><h2>Your project, running locally</h2><p>Complete the generated implementation in Artifacts, then deploy a saved snapshot. Your APIs, functions, workflows, events, scripts, and storage will appear here.</p>${button("deployment", "Set up a deployment", false, "te-primary")}<div class="te-empty-path"><span>Saved artifacts</span><span>→</span><span>Build & deploy</span><span>→</span><span>Floci</span><span>→</span><span>Execution evidence</span></div></div>`;
@@ -687,7 +766,13 @@ function renderResourceList() {
 function inspector() {
   const item = resource();
   if (!item) return '<div class="te-empty">Choose a deployed resource.</div>';
-  if (!item.actions.includes(action)) action = item.actions[0] || "inspect";
+  if (!item.actions.includes(action)) {
+    action =
+      item.ResourceType === "AWS::S3::Bucket" && item.actions.includes("get")
+        ? "get"
+        : item.actions[0] || "inspect";
+  }
+  resourceActions.set(resourceDraftKey(), action);
   if (canBrowseStorage(item)) ensureStorageBrowser(item);
   return `<section class="te-inspector"><div class="te-resource-heading"><div><span class="te-eyebrow">${h(resourceGroup(item))}</span><h2>${h(item.name)}</h2><p class="te-resource-address">${h(item.PhysicalResourceId)}</p></div>${badge(item.ResourceStatus?.replace(/_/g, " ") || "READY")}</div>
     ${item.discoveryError ? `<div class="te-alert">Resource discovery: ${h(item.discoveryError)}</div>` : ""}
@@ -706,7 +791,8 @@ function inspector() {
 
 function resourceTestView(item) {
   const input = initialInput(action, item);
-  const draftKey = json([scope, overview?.deployment?.id, item.id, action]);
+  const draftKey = inputDraftKey();
+  const objectRead = item.ResourceType === "AWS::S3::Bucket" && action === "get";
   const fileDraft = fileDrafts.get(draftKey);
   return `<div class="te-resource-test">
     ${item.definition ? `<div class="te-workflow-heading"><strong>Workflow</strong><span>Actual state events appear during execution</span></div><div id="teWorkflow">${workflowView(item)}</div><div id="teStateDetail"></div>` : ""}
@@ -714,10 +800,10 @@ function resourceTestView(item) {
     ${item.database ? `<details class="te-properties"><summary>Database ${h(item.database.database)} · ${item.database.tables.length} modeled tables</summary><div class="te-object-list">${item.database.tables.map((table) => `<button type="button" data-sql-table="${h(table.name)}"><span>${h(table.name)}</span><small>${table.columns.length} columns</small></button>`).join("")}</div><p class="te-muted">Select a table to prepare a query. Transaction controls return an ID to include as transactionId in subsequent SQL inputs.</p></details>` : ""}
     <div class="te-invoke-heading"><div class="te-action-field"><span>Action</span><select id="teAction" aria-label="Action">${item.actions.map((value) => `<option value="${value}" ${value === action ? "selected" : ""}>${h(actionLabel(value))}</option>`).join("")}</select></div><span class="te-muted">${action === "peek" ? "Messages remain in the queue; consumers may still receive them." : item.ResourceType === "Script" ? "Runs the deployed script snapshot in an isolated backend container." : "Executes on the backend emulator"}</span></div>
     ${action === "aws-api" ? `<details class="te-properties"><summary>${h(item.sdk.service)} · available AWS operations</summary><p>Choose an operation and its AWS SDK parameters. Requests use this project's Floci account.</p><select id="teSdkOperation" aria-label="AWS SDK operation"><option value="">Choose an operation…</option>${item.sdk.operations.map((operation) => `<option value="${h(operation)}">${h(operation)}</option>`).join("")}</select></details>` : ""}
-    ${action !== "inspect" ? `<label class="te-input-label" for="teInput">${action === "request" ? "HTTP request" : "Input"} <span>JSON · editable</span></label><textarea id="teInput" data-project="${h(scope)}" data-draft-key="${h(draftKey)}" class="te-json-input" spellcheck="false" rows="${action === "request" ? 12 : 7}" aria-label="Execution input JSON">${h(requestDrafts.get(draftKey) ?? json(input))}</textarea>` : `<details class="te-properties"><summary>Resource definition</summary><pre>${h(json(item))}</pre></details>`}
+    ${objectRead ? `<label class="te-field" for="teInput">Object key<input id="teInput" data-project="${h(scope)}" data-draft-key="${h(draftKey)}" value="${h(requestDrafts.get(draftKey) ?? "")}" placeholder="e.g. uploads/example.json" spellcheck="false" autocomplete="off" required><span class="te-muted">Enter the full, case-sensitive key or select an object in Browse data. The preview and download appear in Response / output.</span></label>` : action !== "inspect" ? `<label class="te-input-label" for="teInput">${action === "request" ? "HTTP request" : "Input"} <span>JSON · editable</span></label><textarea id="teInput" data-project="${h(scope)}" data-draft-key="${h(draftKey)}" class="te-json-input" spellcheck="false" rows="${action === "request" ? 12 : 7}" aria-label="Execution input JSON">\n${h(requestDrafts.get(draftKey) ?? json(input))}</textarea>` : `<details class="te-properties"><summary>Resource definition</summary><pre>${h(json(item))}</pre></details>`}
     ${
       action === "request"
-        ? `<div class="te-file-controls">${filePicker(draftKey)}
+        ? `<div class="te-file-controls te-request-file-controls">${filePicker(draftKey)}
       <label>Send as <select id="teFileMode"><option value="binary">Binary body</option>
         <option value="multipart" ${fileDraft?.mode === "multipart" ? "selected" : ""}>Multipart form</option></select></label>
       ${fileDraft?.mode === "multipart" ? `<label>File field <input id="teFileField" value="${h(fileDraft.field ?? "file")}"></label>` : ""}
@@ -998,7 +1084,7 @@ function deploymentView() {
   ${
     artifacts.length
       ? `<div class="te-field"><span>AWS artifact</span><select id="teArtifact" aria-label="AWS artifact">${artifacts.map((item) => `<option value="${h(item.id)}" ${item.id === artifact.id ? "selected" : ""}>${h(item.name)} · ${h(stamp(item.updatedAt))}</option>`).join("")}</select></div><div id="teDeploymentOptions">${deploymentOptions(artifact)}</div>
-  <label class="te-field">Import refined project sources (optional ZIP)<input type="file" id="teSourceArchive" accept=".zip" ${busy() ? "disabled" : ""} /><span class="te-muted">Replaces this artifact’s source files with your local edits. UTF-8 text; build output is excluded.</span></label>
+  <div class="te-field"><span>Import refined project sources (optional ZIP)</span>${fileChooser(`id="teSourceArchive" accept=".zip" ${busy() ? "disabled" : ""}`, "Choose ZIP file")}<span class="te-muted">Replaces this artifact’s source files with your local edits. UTF-8 text; build output is excluded.</span></div>
   <label class="te-input-label" for="teParameters">Template parameters <span>JSON key / value pairs</span></label><textarea id="teParameters" class="te-json-input" rows="4" spellcheck="false">{}</textarea>
   <div class="te-invoke-footer"><span class="te-muted">Build logs and provisioning events are retained.</span>${button("deploy", "Build & deploy to Floci", busy() || state.artifact.dirty, "te-primary")}</div>`
       : '<div class="te-notice">Generate AWS artifacts first. Open the AWS model and choose Generate artifacts.</div>'
@@ -1077,7 +1163,16 @@ function workflowView(item) {
 function renderRun() {
   const node = document.getElementById("teRun");
   if (!node || !activeJob) return;
+  const previousScrollTop = host().scrollTop;
   const job = activeJob;
+  const sameJob = node.dataset.jobId === job.id;
+  const openDetails = sameJob
+    ? [...node.querySelectorAll(".te-response details")].map((detail) => detail.open)
+    : [];
+  const focusedButton = node.contains(document.activeElement)
+    ? document.activeElement.dataset.te
+    : null;
+  node.dataset.jobId = job.id;
   if (eventScrollJobId !== job.id) {
     eventScrollJobId = job.id;
     eventScrollTop = 0;
@@ -1089,8 +1184,8 @@ function renderRun() {
   if (runScrollContext !== context) {
     runScrollContext = context;
     runScrollPositions = new Map();
-  } else {
-    captureRunScroll(node);
+  } else if (sameJob) {
+    captureRunScroll(host());
   }
   const events = job.events || [];
   const deploymentProfile =
@@ -1099,8 +1194,11 @@ function renderRun() {
   const templateIssues = events.flatMap((event) =>
     event.type === "validation" ? event.diagnostics || [] : [],
   );
-  node.innerHTML = `<section class="te-run" aria-label="Execution evidence"><div class="te-run-heading"><div><span class="te-eyebrow">${h(job.kind)} · ${h(job.id?.slice(0, 8))}</span><h2>${h(job.scenario || job.action || "Deployment")}</h2></div><div>${badge(job.status)}${button("export", "Export evidence")}</div></div>
-  <div class="te-run-meta"><span>${h(job.resourceId || job.artifactName || "Project deployment")}</span><span>${h(stamp(job.startedAt || job.createdAt))}</span><span>${job.sourceHash ? `Snapshot ${h(job.sourceHash.slice(0, 10))}` : ""}</span><span>${job.finishedAt && job.startedAt ? `${((new Date(job.finishedAt) - new Date(job.startedAt)) / 1000).toFixed(1)} s` : running(job) ? "Observing execution…" : ""}</span></div>
+  const latestStage = events.findLast(
+    (event) => ["stage", "progress"].includes(event.type) && event.title,
+  );
+  node.innerHTML = `<section class="te-run" aria-label="Execution evidence"><div class="te-run-heading"><div><span class="te-eyebrow">${h(job.kind)} · ${h(job.id?.slice(0, 8))}</span><h2>${h(job.scenario || (job.action ? actionLabel(job.action) : "Deployment"))}</h2></div><div>${badge(running(job) && job.cancelRequested ? "Cancelling" : job.status)}${cancelButton(job)}${button("export", "Export evidence")}</div></div>
+  <div class="te-run-meta"><span>${h(job.resourceId || job.artifactName || "Project deployment")}</span><span>${h(stamp(job.startedAt || job.createdAt))}</span><span>${job.sourceHash ? `Snapshot ${h(job.sourceHash.slice(0, 10))}` : ""}</span><span>${job.finishedAt && job.startedAt ? `${((new Date(job.finishedAt) - new Date(job.startedAt)) / 1000).toFixed(1)} s` : running(job) ? h(latestStage?.title || "Waiting for the backend runner…") : ""}</span></div>
   ${job.error ? `<div class="te-alert" role="alert">${h(job.error)}</div>` : ""}
   ${deploymentProfile ? deploymentProfileNotice(deploymentProfile) : ""}
   ${templateIssues.length ? `<details class="te-template-issues" open><summary>${templateIssues.length} deployment template issues</summary><ul>${templateIssues.map((issue) => `<li><strong>${h(issue.template)} · ${h(issue.resourceId)} · ${h(issue.field)}</strong><p>${h(issue.message)}</p><p>${h(issue.remedy)}</p></li>`).join("")}</ul></details>` : ""}
@@ -1135,14 +1233,21 @@ function renderRun() {
       { passive: true },
     );
   }
-  restoreRunScroll(node);
+  node.querySelectorAll(".te-response details").forEach((detail, index) => {
+    if (openDetails[index]) detail.open = true;
+  });
   node.querySelectorAll("details[data-event]").forEach((detail) =>
     detail.addEventListener("toggle", () => {
       if (detail.open) expandedEvent = Number(detail.dataset.event);
+      else if (expandedEvent === Number(detail.dataset.event)) expandedEvent = null;
     }),
   );
   const workflow = document.getElementById("teWorkflow");
   if (workflow && resource()?.definition) workflow.innerHTML = workflowView(resource());
+  restoreRunScroll(host());
+  if (focusedButton)
+    node.querySelector(`[data-te="${CSS.escape(focusedButton)}"]`)?.focus({ preventScroll: true });
+  host().scrollTop = previousScrollTop;
 }
 
 function deploymentProfileNotice(profile) {
@@ -1167,25 +1272,28 @@ function dataView(result) {
   return `<pre tabindex="0">${h(responseOutput(result))}</pre>`;
 }
 
-async function submit(payload, { storageBrowse: isStorageBrowse = false, scroll = true } = {}) {
-  const project = scope;
+async function submit(payload, { storageBrowse } = {}) {
+  if (busy()) return;
+  const token = generation;
+  submitting = true;
   error = "";
   try {
     const job = await api(`${base()}/jobs`, { method: "POST", body: JSON.stringify(payload) });
-    if (scope !== project) return;
+    if (generation !== token) return;
     activeJob = job;
-    if (isStorageBrowse && storageBrowser?.resourceId === payload.resourceId)
-      storageBrowser.job = job;
+    if (storageBrowse) storageBrowse.job = job;
     overview.jobs = [job, ...(overview.jobs || [])];
     expandedEvent = null;
     deploying = payload.kind === "DEPLOY";
-    renderTestControls();
-    render();
-    if (scroll) scrollToLatestRun();
-    schedule();
   } catch (failure) {
-    error = failure.message;
-    render();
+    if (generation === token) error = failure.message;
+  } finally {
+    if (generation === token) {
+      submitting = false;
+      renderTestControls();
+      render();
+      schedule();
+    }
   }
 }
 
@@ -1220,14 +1328,13 @@ async function onClick(event) {
   }
   if (target.dataset.sqlTable) {
     action = "query";
-    const draftKey = json([scope, overview?.deployment?.id, selected, action]);
-    const value = json({
-      sql: `SELECT * FROM "${target.dataset.sqlTable.replaceAll('"', '""')}" LIMIT 25`,
-      parameters: [],
-    });
-    const input = document.getElementById("teInput");
-    if (input?.dataset.draftKey === draftKey) input.value = value;
-    requestDrafts.set(draftKey, value);
+    setInput(
+      action,
+      json({
+        sql: `SELECT * FROM "${target.dataset.sqlTable.replaceAll('"', '""')}" LIMIT 25`,
+        parameters: [],
+      }),
+    );
     render();
     return;
   }
@@ -1239,7 +1346,7 @@ async function onClick(event) {
   if (target.dataset.resourceTab) {
     resourceTab = target.dataset.resourceTab;
     render();
-    if (resourceTab === "data" && storageBrowser && !storageBrowser.hasLoaded)
+    if (resourceTab === "data" && !ensureStorageBrowser(resource()).hasLoaded)
       void loadStoragePage(0);
     return;
   }
@@ -1267,7 +1374,7 @@ async function onClick(event) {
     action = target.dataset.docAction;
     resourceTab = "try";
     const value = initialInput(action, resource());
-    requestDrafts.set(json([scope, overview?.deployment?.id, selected, action]), json(value));
+    setInput(action, action === "get" ? value.key : json(value));
     render();
     return;
   }
@@ -1277,7 +1384,7 @@ async function onClick(event) {
     action = "request";
     resourceTab = "try";
     const value = apiRequestExample(resource(), route);
-    requestDrafts.set(json([scope, overview?.deployment?.id, selected, action]), json(value));
+    setInput(action, json(value));
     render();
     return;
   }
@@ -1288,14 +1395,15 @@ async function onClick(event) {
     const candidates = resources().filter((item) => resourceGroup(item) === filter);
     if (!candidates.some((item) => item.id === selected)) {
       selected = candidates[0]?.id || "";
-      action = "";
+      action = resourceActions.get(resourceDraftKey()) || "";
+      resourceTab = "try";
     }
     render();
     return;
   }
   if (target.dataset.resource) {
     selected = target.dataset.resource;
-    action = "";
+    action = resourceActions.get(resourceDraftKey()) || "";
     resourceTab = "try";
     selectedState = "";
     render();
@@ -1306,11 +1414,8 @@ async function onClick(event) {
     const route = resource().routes[Number(target.dataset.route)];
     resourceTab = "try";
     const value = apiRequestExample(resource(), route);
-    const draftKey = json([scope, overview?.deployment?.id, selected, action]);
-    const input = document.getElementById("teInput");
-    if (input?.dataset.draftKey === draftKey) input.value = json(value);
-    requestDrafts.set(draftKey, json(value));
-    fileDrafts.delete(draftKey);
+    setInput(action, json(value));
+    fileDrafts.delete(inputDraftKey());
     render();
     return;
   }
@@ -1318,8 +1423,9 @@ async function onClick(event) {
     const key = target.dataset.object;
     action = "get";
     resourceTab = "try";
-    requestDrafts.set(json([scope, overview?.deployment?.id, selected, action]), json({ key }));
+    setInput(action, key);
     render();
+    host().querySelector('[data-te="execute"]')?.click();
     return;
   }
   if (target.dataset.state) {
@@ -1387,6 +1493,28 @@ async function onClick(event) {
         activeJob = overview.deployment;
         renderRun();
         break;
+      case "cancel": {
+        const job = currentJob();
+        if (!job || job.kind === "DEPLOY" || job.cancelRequested || cancellingJobId) break;
+        const token = generation;
+        cancellingJobId = job.id;
+        for (const control of host().querySelectorAll('[data-te="cancel"]')) {
+          control.disabled = true;
+          control.textContent = "Cancelling…";
+        }
+        try {
+          const result = await api(`${base()}/jobs/${job.id}/cancel`, { method: "POST" });
+          if (generation !== token || currentJob()?.id !== job.id) break;
+          updateJob(result);
+        } finally {
+          if (generation === token) {
+            cancellingJobId = null;
+            render();
+            schedule();
+          }
+        }
+        break;
+      }
       case "deploy": {
         if (state.artifact.dirty) throw new Error("Save your artifact edits before deployment.");
         const artifactId = document.getElementById("teArtifact").value;
@@ -1407,7 +1535,14 @@ async function onClick(event) {
       case "execute": {
         if (busy() || !environmentReady()) break;
         const draft = document.getElementById("teInput");
-        const input = action === "inspect" ? {} : JSON.parse(draft.value);
+        saveInput(draft);
+        const objectRead = resource().ResourceType === "AWS::S3::Bucket" && action === "get";
+        if (objectRead && !draft.value) throw new Error("Enter the full S3 object key.");
+        const input = objectRead
+          ? { key: draft.value }
+          : action === "inspect"
+            ? {}
+            : JSON.parse(draft.value);
         if (!input || typeof input !== "object" || Array.isArray(input))
           throw new Error("Input must be a JSON object.");
         const payload = {
@@ -1468,7 +1603,7 @@ async function onClick(event) {
         break;
       }
       case "download-response": {
-        saveResponseFile(activeJob?.result);
+        saveResponseFile(activeJob);
         break;
       }
       case "export": {
@@ -1517,20 +1652,23 @@ async function onChange(event) {
     return;
   }
   if (event.target.id === "teStoragePageSize") {
-    storageBrowser.pageSize = Number(event.target.value);
-    resetStoragePages();
+    const browser = ensureStorageBrowser(resource());
+    browser.pageSize = Number(event.target.value);
+    resetStoragePages(browser);
     render();
     return;
   }
   if (event.target.id === "teStorageTable") {
-    storageBrowser.table = event.target.value;
-    resetStoragePages();
+    const browser = ensureStorageBrowser(resource());
+    browser.table = event.target.value;
+    resetStoragePages(browser);
     render();
     return;
   }
   if (event.target.id === "teStoragePrefix") {
-    storageBrowser.prefix = event.target.value;
-    resetStoragePages();
+    const browser = ensureStorageBrowser(resource());
+    browser.prefix = event.target.value;
+    resetStoragePages(browser);
     renderStorageBrowser();
     const loadButton = host().querySelector("[data-storage-load]");
     if (loadButton) loadButton.textContent = "Load data";

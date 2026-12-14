@@ -78,13 +78,16 @@ def download_data(content, media_type, name):
             "base64": base64.b64encode(content).decode("ascii")}
 
 
+def is_textual(media_type):
+    return (media_type.startswith("text/") or media_type.endswith(("/json", "+json", "/xml", "+xml"))
+            or media_type in ("", "application/javascript", "application/x-www-form-urlencoded"))
+
+
 def describe_response(response, path, force_file=False):
     media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
     disposition = response.headers.get("Content-Disposition", "")
     result = {"statusCode": response.code, "headers": dict(response.headers)}
-    textual = (media_type.startswith("text/") or media_type.endswith(("/json", "+json", "/xml", "+xml"))
-               or media_type in ("", "application/javascript", "application/x-www-form-urlencoded"))
-    if force_file or disposition or not textual:
+    if force_file or disposition or not is_textual(media_type):
         content = response.read(FILE_LIMIT + 1)
         if len(content) > FILE_LIMIT:
             return {**result, "truncated": True, "fileTooLarge": True}

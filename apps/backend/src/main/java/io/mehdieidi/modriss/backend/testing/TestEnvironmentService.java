@@ -169,6 +169,28 @@ public class TestEnvironmentService {
     return load(projectId, id);
   }
 
+  public ObjectNode cancel(UserRecord user, String projectId, String id) {
+    var project = projects.get(user, projectId);
+    projects.requireEditor(project, user.id());
+    int updated =
+        jdbc.update(
+            "UPDATE test_environment_jobs SET"
+                + " document = document || CASE WHEN status = 'QUEUED' THEN"
+                + " jsonb_build_object('status', 'CANCELLED', 'finishedAt', ?::text)"
+                + " ELSE '{\"cancelRequested\":true}'::jsonb END,"
+                + " status = CASE WHEN status = 'QUEUED' THEN 'CANCELLED' ELSE status END,"
+                + " updated_at = now() WHERE project_id = ? AND id = ? AND kind <> 'DEPLOY'"
+                + " AND status IN ('QUEUED', 'RUNNING')",
+            Instant.now().toString(),
+            projectId,
+            id);
+    if (updated != 0) {
+      Process process = running.get(id);
+      if (process != null) process.destroyForcibly();
+    }
+    return load(projectId, id);
+  }
+
   public ObjectNode submit(UserRecord user, String projectId, ObjectNode input) {
     var project = projects.get(user, projectId);
     projects.requireEditor(project, user.id());
@@ -341,6 +363,10 @@ public class TestEnvironmentService {
 
   private void run(ObjectNode job, ObjectNode request) {
     String id = job.path("id").asText();
+    String projectId = job.path("projectId").asText();
+    job.put("status", "RUNNING");
+    job.put("startedAt", Instant.now().toString());
+    if (!persist(job)) return;
     Process process = null;
     CompletableFuture<Void> inputWriter = null;
     java.util.concurrent.ScheduledFuture<?> timeout = null;
@@ -376,10 +402,6 @@ public class TestEnvironmentService {
     String completionStatus = "FAILED";
     StringBuilder runnerOutput = new StringBuilder();
     try {
-      job.put("status", "RUNNING");
-      job.put("startedAt", Instant.now().toString());
-      persist(job);
-      String projectId = job.path("projectId").asText();
       recordStage(job, "Checking the Floci test runner image");
       String runnerSetup =
           image.equals("modriss-test-runner:local")
@@ -407,6 +429,7 @@ public class TestEnvironmentService {
                   .put("title", "Using this project's dedicated Floci instance")
                   .put("container", environment.path("container").asText()));
       persist(job);
+      if (cancellationRequested(id)) return;
       if (!request.path("kind").asText().equals("DEPLOY"))
         logCapture = logTimers.scheduleWithFixedDelay(capture, 2, 4, TimeUnit.SECONDS);
       List<String> args =
@@ -439,6 +462,8 @@ public class TestEnvironmentService {
                   image));
       process = new ProcessBuilder(args).redirectErrorStream(true).start();
       running.put(id, process);
+      // Check after publishing the process so cancellation also covers runner startup.
+      if (cancellationRequested(id)) return;
       Process active = process;
       timeout =
           timers.schedule(
@@ -486,7 +511,9 @@ public class TestEnvironmentService {
           } else if (captured <= 8_000_000 && job.withArray("events").size() < 5000)
             job.withArray("events").add(event);
           else job.put("eventsTruncated", true);
-          if (System.currentTimeMillis() - lastSave > 700 || type.equals("complete")) {
+          if (System.currentTimeMillis() - lastSave > 700
+              || type.equals("stage")
+              || type.equals("complete")) {
             persist(job);
             lastSave = System.currentTimeMillis();
           }
@@ -528,7 +555,7 @@ public class TestEnvironmentService {
     } finally {
       if (logCapture != null) {
         logCapture.cancel(false);
-        capture.run();
+        if (!cancellationRequested(id)) capture.run();
         drainRuntimeLogs(job, observedLogs);
         if (runtimeBytes.get() > 2_000_000 || seenLogs.size() >= 2000)
           job.put("eventsTruncated", true);
@@ -543,10 +570,13 @@ public class TestEnvironmentService {
         }
       }
       if (timeout != null) timeout.cancel(false);
-      if (process != null && process.isAlive()) process.destroyForcibly();
+      if (process != null) {
+        process.destroyForcibly();
+        removeContainer(id);
+      }
       running.remove(id);
-      removeContainer(id);
       job.put("finishedAt", Instant.now().toString());
+      if (job.path("status").asText().equals("RUNNING")) job.put("status", "FAILED");
       persist(job);
     }
   }
@@ -635,13 +665,33 @@ public class TestEnvironmentService {
         .orElseThrow(() -> new PlatformException(404, "Deployment snapshot not found."));
   }
 
-  private void persist(ObjectNode job) {
-    jdbc.update(
-        "UPDATE test_environment_jobs SET status = ?, document = ?::jsonb, updated_at = now() WHERE"
-            + " id = ?",
-        job.path("status").asText(),
-        mapper.writeValueAsString(job),
-        job.path("id").asText());
+  private boolean cancellationRequested(String id) {
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM test_environment_jobs WHERE id = ?"
+                + " AND document->>'cancelRequested' = 'true')",
+            Boolean.class,
+            id));
+  }
+
+  private boolean persist(ObjectNode job) {
+    // Keep an accepted cancellation across runner updates and release the project slot after
+    // cleanup.
+    return jdbc.update(
+            "UPDATE test_environment_jobs SET"
+                + " status = CASE WHEN document->>'cancelRequested' = 'true'"
+                + " AND jsonb_exists(incoming.body, 'finishedAt') THEN 'CANCELLED'"
+                + " ELSE incoming.body->>'status' END,"
+                + " document = CASE WHEN document->>'cancelRequested' = 'true' THEN"
+                + " CASE WHEN jsonb_exists(incoming.body, 'finishedAt') THEN"
+                + " (incoming.body - 'error') || '{\"status\":\"CANCELLED\"}'::jsonb"
+                + " ELSE incoming.body || '{\"cancelRequested\":true}'::jsonb END"
+                + " ELSE incoming.body END, updated_at = now()"
+                + " FROM (SELECT ?::jsonb AS body) incoming WHERE id = ?"
+                + " AND status IN ('QUEUED', 'RUNNING')",
+            mapper.writeValueAsString(job),
+            job.path("id").asText())
+        != 0;
   }
 
   private ObjectNode parse(String json) {
