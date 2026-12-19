@@ -212,7 +212,7 @@ ORDER BY p.updated_at DESC
   public List<AssistantProviderCallPrompt> assistantProviderCallPrompts(String turnId) {
     return jdbc.query(
         """
-        SELECT id, provider, model, started_at, system_prompt, user_prompt
+        SELECT id, provider, model, started_at, system_prompt, user_prompt, response
         FROM assistant_provider_calls
         WHERE turn_id = ?
         ORDER BY id
@@ -224,7 +224,8 @@ ORDER BY p.updated_at DESC
                 rs.getString("model"),
                 instant(rs, "started_at"),
                 rs.getString("system_prompt"),
-                rs.getString("user_prompt")),
+                rs.getString("user_prompt"),
+                rs.getString("response")),
         turnId);
   }
 
@@ -464,7 +465,8 @@ ORDER BY p.updated_at DESC
       String model,
       Instant startedAt,
       String systemPrompt,
-      String userPrompt) {}
+      String userPrompt,
+      String response) {}
 
   public record AuditEvent(
       String id,

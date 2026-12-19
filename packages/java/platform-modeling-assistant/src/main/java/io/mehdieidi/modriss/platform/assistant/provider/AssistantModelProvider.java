@@ -127,13 +127,24 @@ public interface AssistantModelProvider {
       String model,
       TokenUsage usage,
       String systemPrompt,
-      String userPrompt) {
+      String userPrompt,
+      String response) {
+    public AssistantReply(
+        String content,
+        String provider,
+        String model,
+        TokenUsage usage,
+        String systemPrompt,
+        String userPrompt) {
+      this(content, provider, model, usage, systemPrompt, userPrompt, content);
+    }
+
     public AssistantReply(String content, String provider, String model, TokenUsage usage) {
-      this(content, provider, model, usage, null, null);
+      this(content, provider, model, usage, null, null, content);
     }
 
     public AssistantReply(String content, String provider, String model) {
-      this(content, provider, model, TokenUsage.unavailable(), null, null);
+      this(content, provider, model, TokenUsage.unavailable(), null, null, content);
     }
   }
 

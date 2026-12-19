@@ -418,6 +418,51 @@ td {
   font-size: 13px;
 }
 
+.provider-prompt .provider-call-content h3 {
+  margin: 0;
+}
+
+.provider-exchange-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.provider-call-content {
+  margin-top: 15px;
+}
+
+.provider-content-heading,
+.text-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.text-file-actions {
+  justify-content: flex-end;
+}
+
+.text-file-actions button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid #cfd8d1;
+  border-radius: 5px;
+  color: #294137;
+  font-size: 12px;
+  background: #ffffff;
+}
+
+.text-file-actions button:hover {
+  border-color: #9eb4a8;
+  background: #f0f5f1;
+}
+
 .provider-prompt pre {
   max-height: 330px;
   margin: 0;

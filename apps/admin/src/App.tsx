@@ -3,6 +3,8 @@ import {
   Bot,
   Box,
   Database,
+  Download,
+  ExternalLink,
   Gauge,
   Globe2,
   KeyRound,
@@ -617,7 +619,7 @@ function AssistantView(props: {
         turn.promptTokens + turn.completionTokens,
         formatDate(turn.acceptedAt),
         <div className="row-actions" key="actions">
-          <button onClick={() => void showPrompts(turn)}>View prompts</button>
+          <button onClick={() => void showPrompts(turn)}>View details</button>
           {props.canOperate && ["QUEUED", "RUNNING"].includes(turn.state) && (
             <button className="danger" onClick={() => cancel(turn.id)}>
               Cancel
@@ -1106,20 +1108,20 @@ function PromptModal({
         className="prompt-modal"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="provider-prompts-title"
+        aria-labelledby="provider-call-details-title"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="modal-heading">
           <div>
-            <h2 id="provider-prompts-title">Provider prompts</h2>
+            <h2 id="provider-call-details-title">LLM requests and responses</h2>
             <p>{turn.id}</p>
           </div>
-          <button className="modal-close" onClick={onClose} aria-label="Close provider prompts">
+          <button className="modal-close" onClick={onClose} aria-label="Close provider call details">
             Close
           </button>
         </div>
         {loading ? (
-          <p className="muted">Loading prompts…</p>
+          <p className="muted">Loading provider calls…</p>
         ) : providerCalls.length === 0 ? (
           <p className="muted">No provider calls were recorded for this turn.</p>
         ) : (
@@ -1132,16 +1134,35 @@ function PromptModal({
                     {call.provider || "Unknown provider"} / {call.model || "Unknown model"} · {formatDate(call.startedAt)}
                   </span>
                 </header>
-                {call.systemPrompt === null && call.userPrompt === null ? (
-                  <p className="muted">Prompt content was not retained for this historical call.</p>
-                ) : (
-                  <>
-                    <h3>System prompt</h3>
-                    <pre>{call.systemPrompt || ""}</pre>
-                    <h3>User prompt</h3>
-                    <pre>{call.userPrompt || ""}</pre>
-                  </>
-                )}
+                <div className="provider-exchange-actions">
+                  <TextFileActions
+                    text={providerCallMarkdown(call)}
+                    fileName={`turn-${safeFilePart(turn.id)}-call-${call.id}-exchange.md`}
+                    contentType="text/markdown;charset=utf-8"
+                    label="Full exchange"
+                  />
+                </div>
+                <ProviderCallContent
+                  title="System message"
+                  text={call.systemPrompt}
+                  turnId={turn.id}
+                  callId={call.id}
+                  suffix="system-message"
+                />
+                <ProviderCallContent
+                  title="User message and context"
+                  text={call.userPrompt}
+                  turnId={turn.id}
+                  callId={call.id}
+                  suffix="user-message"
+                />
+                <ProviderCallContent
+                  title="Full provider response"
+                  text={call.response}
+                  turnId={turn.id}
+                  callId={call.id}
+                  suffix="response"
+                />
               </article>
             ))}
           </div>
@@ -1149,6 +1170,111 @@ function PromptModal({
       </section>
     </div>
   );
+}
+
+function ProviderCallContent({
+  title,
+  text,
+  turnId,
+  callId,
+  suffix,
+}: {
+  title: string;
+  text: string | null;
+  turnId: string;
+  callId: number;
+  suffix: string;
+}) {
+  return (
+    <section className="provider-call-content">
+      <div className="provider-content-heading">
+        <h3>{title}</h3>
+        <TextFileActions
+          text={text}
+          fileName={`turn-${safeFilePart(turnId)}-call-${callId}-${suffix}.txt`}
+          label={title}
+        />
+      </div>
+      {text === null ? (
+        <p className="muted">No content was recorded for this provider call.</p>
+      ) : (
+        <pre>{text}</pre>
+      )}
+    </section>
+  );
+}
+
+function TextFileActions({
+  text,
+  fileName,
+  contentType = "text/plain;charset=utf-8",
+  label,
+}: {
+  text: string | null;
+  fileName: string;
+  contentType?: string;
+  label: string;
+}) {
+  if (text === null) return <span className="muted">Unavailable</span>;
+  return (
+    <div className="text-file-actions">
+      <button onClick={() => openTextFile(text, contentType)} aria-label={`Open ${label}`}>
+        <ExternalLink size={14} /> Open
+      </button>
+      <button
+        onClick={() => downloadTextFile(text, fileName, contentType)}
+        aria-label={`Download ${label}`}
+      >
+        <Download size={14} /> Download
+      </button>
+    </div>
+  );
+}
+
+function providerCallMarkdown(call: AssistantProviderCallPrompt) {
+  return [
+    `# Provider call ${call.id}`,
+    `Provider: ${call.provider || "Unknown provider"}`,
+    `Model: ${call.model || "Unknown model"}`,
+    `Started: ${call.startedAt}`,
+    "",
+    "## System message",
+    call.systemPrompt ?? "[No content was recorded for this provider call.]",
+    "",
+    "## User message and context",
+    call.userPrompt ?? "[No content was recorded for this provider call.]",
+    "",
+    "## Full provider response",
+    call.response ?? "[No response content was recorded for this provider call.]",
+    "",
+  ].join("\n");
+}
+
+function openTextFile(text: string, contentType: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: contentType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function downloadTextFile(text: string, fileName: string, contentType: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: contentType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function safeFilePart(value: string) {
+  return value.replace(/[^a-z0-9._-]+/gi, "-");
 }
 
 function RecordTitle({ title, subtitle }: { title: string; subtitle: string }) {

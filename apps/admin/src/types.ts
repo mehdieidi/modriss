@@ -101,6 +101,7 @@ export type AssistantProviderCallPrompt = {
   startedAt: string;
   systemPrompt: string | null;
   userPrompt: string | null;
+  response: string | null;
 };
 
 export type AuditEvent = {

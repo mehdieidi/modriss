@@ -584,7 +584,11 @@ public final class AgentTurnLoop {
                   reply.usage().completionTokens(),
                   reply.usage().reported(),
                   reply.systemPrompt(),
-                  reply.userPrompt()));
+                  reply.userPrompt(),
+                  "COMPLETED",
+                  null,
+                  null,
+                  reply.response()));
         }
         check(canceled, deadline, cancellationRequested, stopReason);
         AgentAction action;
@@ -1441,8 +1445,12 @@ public final class AgentTurnLoop {
                 prompt,
                 completion,
                 decision.usage().reported(),
-                system,
-                attemptUser));
+                decision.systemPrompt() == null ? system : decision.systemPrompt(),
+                decision.userPrompt() == null ? attemptUser : decision.userPrompt(),
+                "COMPLETED",
+                null,
+                null,
+                decision.response()));
         try {
           strategy = findStrategy(strategyJson(decision.content()));
         } catch (RuntimeException ignored) {

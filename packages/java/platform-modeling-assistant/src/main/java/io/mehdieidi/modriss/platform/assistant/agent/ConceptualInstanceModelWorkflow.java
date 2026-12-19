@@ -3744,7 +3744,8 @@ public final class ConceptualInstanceModelWorkflow {
               reply.userPrompt() == null ? user : reply.userPrompt(),
               "COMPLETED",
               null,
-              callKey);
+              callKey,
+              reply.response());
       record(completed);
       return reply;
     }

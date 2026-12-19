@@ -210,7 +210,10 @@ public interface AssistantTurnStore {
       String kind,
       String assumption) {}
 
-  /** Provider-call telemetry, including the redacted prompts actually sent to the provider. */
+  /**
+   * Provider-call telemetry with exact sent messages and the visible response returned by the
+   * provider.
+   */
   record ProviderCall(
       String provider,
       String model,
@@ -222,7 +225,35 @@ public interface AssistantTurnStore {
       String userPrompt,
       String finishReason,
       String error,
-      String callKey) {
+      String callKey,
+      String response) {
+    public ProviderCall(
+        String provider,
+        String model,
+        long latencyMillis,
+        long promptTokens,
+        long completionTokens,
+        boolean usageReported,
+        String systemPrompt,
+        String userPrompt,
+        String finishReason,
+        String error,
+        String callKey) {
+      this(
+          provider,
+          model,
+          latencyMillis,
+          promptTokens,
+          completionTokens,
+          usageReported,
+          systemPrompt,
+          userPrompt,
+          finishReason,
+          error,
+          callKey,
+          null);
+    }
+
     public ProviderCall(
         String provider,
         String model,
@@ -245,6 +276,7 @@ public interface AssistantTurnStore {
           userPrompt,
           finishReason,
           error,
+          null,
           null);
     }
 
@@ -268,6 +300,7 @@ public interface AssistantTurnStore {
           userPrompt,
           "COMPLETED",
           null,
+          null,
           null);
     }
 
@@ -288,6 +321,7 @@ public interface AssistantTurnStore {
           null,
           null,
           "COMPLETED",
+          null,
           null,
           null);
     }

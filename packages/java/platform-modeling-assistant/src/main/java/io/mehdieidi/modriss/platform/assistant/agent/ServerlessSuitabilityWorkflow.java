@@ -53,7 +53,11 @@ public final class ServerlessSuitabilityWorkflow {
                 completion,
                 reply.usage().reported(),
                 reply.systemPrompt() == null ? systemPrompt() : reply.systemPrompt(),
-                reply.userPrompt() == null ? user : reply.userPrompt()));
+                reply.userPrompt() == null ? user : reply.userPrompt(),
+                "COMPLETED",
+                null,
+                null,
+                reply.response()));
         check.run();
         if (reply.content() != null && !reply.content().isBlank()) {
           return new AgentTurnLoop.TurnResult(

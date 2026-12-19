@@ -8,6 +8,7 @@ import io.mehdieidi.modriss.platform.assistant.application.AssistantHardeningSer
 import io.mehdieidi.modriss.platform.assistant.application.AssistantPromptGuard;
 import io.mehdieidi.modriss.platform.assistant.application.ProviderRequestContext;
 import io.mehdieidi.modriss.platform.assistant.config.AiProperties;
+import io.mehdieidi.modriss.platform.assistant.provider.AssistantModelProvider.AssistantPrompt;
 import io.mehdieidi.modriss.platform.assistant.provider.ProxyAvailability;
 import io.mehdieidi.modriss.platform.kernel.PlatformException;
 import java.net.URI;
@@ -16,6 +17,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +29,16 @@ import org.springframework.ai.tool.function.FunctionToolCallback;
 public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantModelProvider {
 
   private static final int STRATEGY_COMPLETION_LIMIT = 2048;
+  private static final String NATIVE_TOOL_PROTOCOL =
+      "NATIVE TOOL PROTOCOL (authoritative): Do not return an action JSON object"
+          + " or prose. Call exactly one supplied function. For an explanation, answer,"
+          + " or necessary clarification, call the supplied response function"
+          + " (respond_to_user, answer_user, or ask_user) with a non-empty"
+          + " message. Use inspect_model or describe_types only for the corresponding"
+          + " read step; use analyze_source_units for source analysis,"
+          + " plan_cim_blueprint for CIM blueprint planning, plan_model_edit for a"
+          + " structured edit plan; use commit_model_batch only for a validated model"
+          + " mutation.";
   private static final Logger log =
       LoggerFactory.getLogger(OpenAiCompatibleAssistantModelProvider.class);
   private final AtomicReference<TokenWindow> tokenWindow = new AtomicReference<>();
@@ -99,6 +111,16 @@ public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantMod
   @Override
   protected String model() {
     return properties.models().model(AiProperties.Provider.OPENAI);
+  }
+
+  @Override
+  protected String systemMessage(AssistantPrompt prompt, boolean toolsRequested, boolean textOnly) {
+    if (textOnly) return super.systemMessage(prompt, toolsRequested, true);
+    if (properties.openaiCompatible().protocol() == AiProperties.OpenAiProtocol.TOOLS
+        && capabilities().nativeToolsPreferred()) {
+      return super.systemMessage(prompt, toolsRequested, false) + "\n\n" + NATIVE_TOOL_PROTOCOL;
+    }
+    return jsonSystemMessage(prompt);
   }
 
   @Override
@@ -194,20 +216,7 @@ public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantMod
       messages
           .addObject()
           .put("role", "system")
-          .put(
-              "content",
-              SYSTEM_GUARDRAIL
-                  + "\n"
-                  + prompt.system()
-                  + "\n\nNATIVE TOOL PROTOCOL (authoritative): Do not return an action JSON object"
-                  + " or prose. Call exactly one supplied function. For an explanation, answer,"
-                  + " or necessary clarification, call the supplied response function"
-                  + " (respond_to_user, answer_user, or ask_user) with a non-empty"
-                  + " message. Use inspect_model or describe_types only for the corresponding"
-                  + " read step; use analyze_source_units for source analysis,"
-                  + " plan_cim_blueprint for CIM blueprint planning, plan_model_edit for a"
-                  + " structured edit plan; use commit_model_batch only for a validated model"
-                  + " mutation.");
+          .put("content", systemMessage(prompt, toolsRequested, false));
       messages.addObject().put("role", "user").put("content", userWithContext(prompt));
       var tools = body.putArray("tools");
       String forcedTool = forcedToolName(prompt);
@@ -371,6 +380,14 @@ public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantMod
     body.put("temperature", 0.0);
     body.put("max_tokens", completionLimit);
     applyModelGenerationControls(body, model);
+    var messages = body.putArray("messages");
+    messages.addObject().put("role", "system").put("content", jsonSystemMessage(prompt));
+    messages.addObject().put("role", "user").put("content", user);
+    body.putObject("response_format").put("type", "json_object");
+    return body;
+  }
+
+  private static String jsonSystemMessage(AssistantPrompt prompt) {
     boolean structuredDocument = isStructuredDocument(prompt.requiredTool());
     String protocol =
         "\n\nSTRICT JSON PROTOCOL: Return exactly one JSON object matching the"
@@ -390,14 +407,7 @@ public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantMod
                   + prompt.requiredTool()
                   + "' in this response. Do not choose another action.";
     }
-    var messages = body.putArray("messages");
-    messages
-        .addObject()
-        .put("role", "system")
-        .put("content", SYSTEM_GUARDRAIL + "\n" + prompt.system() + protocol);
-    messages.addObject().put("role", "user").put("content", user);
-    body.putObject("response_format").put("type", "json_object");
-    return body;
+    return SYSTEM_GUARDRAIL + "\n" + prompt.system() + protocol;
   }
 
   /** Applies model-family protocol controls only; modeling decisions remain entirely LLM-owned. */
@@ -453,7 +463,7 @@ public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantMod
     var generations =
         List.of(
             new org.springframework.ai.chat.model.Generation(
-                new org.springframework.ai.chat.messages.AssistantMessage(content)));
+                assistantMessage(content, visibleProviderResponse(mapper, message))));
     if (promptTokens == null && completionTokens == null) {
       return new org.springframework.ai.chat.model.ChatResponse(generations);
     }
@@ -508,7 +518,8 @@ public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantMod
     var root = mapper.readTree(responseBody);
     var choice = root.path("choices").path(0);
     var message = choice.path("message");
-    String content = message.path("content").asText("");
+    String rawContent = message.path("content").asText("");
+    String content = rawContent;
     if (content.isBlank()) {
       String finishReason = choice.path("finish_reason").asText("unknown");
       throw new PlatformException(
@@ -527,7 +538,7 @@ public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantMod
     var generations =
         List.of(
             new org.springframework.ai.chat.model.Generation(
-                new org.springframework.ai.chat.messages.AssistantMessage(content)));
+                assistantMessage(content, rawContent)));
     if (promptTokens == null && completionTokens == null) {
       return new org.springframework.ai.chat.model.ChatResponse(generations);
     }
@@ -544,6 +555,28 @@ public class OpenAiCompatibleAssistantModelProvider extends AbstractAssistantMod
             .usage(springUsage)
             .build();
     return new org.springframework.ai.chat.model.ChatResponse(generations, metadata);
+  }
+
+  private static org.springframework.ai.chat.messages.AssistantMessage assistantMessage(
+      String content, String providerResponse) {
+    return org.springframework.ai.chat.messages.AssistantMessage.builder()
+        .content(content)
+        .properties(Map.of(PROVIDER_RESPONSE_METADATA, providerResponse))
+        .build();
+  }
+
+  private static String visibleProviderResponse(
+      com.fasterxml.jackson.databind.ObjectMapper mapper,
+      com.fasterxml.jackson.databind.JsonNode message)
+      throws com.fasterxml.jackson.core.JsonProcessingException {
+    var toolCalls = message.get("tool_calls");
+    if (toolCalls == null || !toolCalls.isArray() || toolCalls.size() == 0) {
+      return message.path("content").asText("");
+    }
+    var visible = mapper.createObjectNode();
+    if (message.has("content")) visible.set("content", message.get("content").deepCopy());
+    visible.set("tool_calls", toolCalls.deepCopy());
+    return mapper.writeValueAsString(visible);
   }
 
   /** Adds only the workflow-owned action envelope when a JSON provider returns bare arguments. */

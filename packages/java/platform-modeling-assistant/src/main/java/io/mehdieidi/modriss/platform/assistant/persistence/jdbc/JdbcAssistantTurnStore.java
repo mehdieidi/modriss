@@ -649,8 +649,8 @@ RETURNING *
       jdbc.update(
           "INSERT INTO assistant_provider_calls(turn_id, provider, model, started_at, latency_ms,"
               + " prompt_tokens, completion_tokens, finish_reason, system_prompt, user_prompt,"
-              + " error, call_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT"
-              + " (turn_id, call_key) WHERE call_key IS NOT NULL DO NOTHING",
+              + " error, call_key, response) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON"
+              + " CONFLICT (turn_id, call_key) WHERE call_key IS NOT NULL DO NOTHING",
           turnId,
           call.provider(),
           call.model(),
@@ -664,7 +664,8 @@ RETURNING *
           call.systemPrompt(),
           call.userPrompt(),
           call.error(),
-          call.callKey());
+          call.callKey(),
+          call.response());
     }
     // The per-call ledger is written before a provider result is interpreted. Cancellation or a
     // worker crash can therefore happen after the ledger insert but before the normal aggregate
