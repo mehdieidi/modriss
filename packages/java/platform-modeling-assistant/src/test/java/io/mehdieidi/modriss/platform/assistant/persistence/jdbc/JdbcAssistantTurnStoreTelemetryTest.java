@@ -26,7 +26,19 @@ class JdbcAssistantTurnStoreTelemetryTest {
     store.recordProviderCalls(
         "turn-1",
         List.of(
-            new ProviderCall("gemini", "flash", 42, 11, 7, true, "system prompt", "user prompt")));
+            new ProviderCall(
+                "gemini",
+                "flash",
+                42,
+                11,
+                7,
+                true,
+                "system prompt",
+                "user prompt",
+                "COMPLETED",
+                null,
+                "call-1",
+                "provider response")));
     verify(jdbc)
         .update(
             anyString(),
@@ -41,7 +53,8 @@ class JdbcAssistantTurnStoreTelemetryTest {
             eq("system prompt"),
             eq("user prompt"),
             isNull(),
-            isNull());
+            eq("call-1"),
+            eq("provider response"));
     verify(jdbc)
         .update(
             contains("UPDATE assistant_turns SET provider_calls"),
@@ -82,6 +95,7 @@ class JdbcAssistantTurnStoreTelemetryTest {
             eq("system"),
             eq("user"),
             eq("finish_reason=length"),
+            isNull(),
             isNull());
   }
 
