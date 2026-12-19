@@ -168,6 +168,12 @@ public final class StoredViewLayoutService {
       }
       String sourceId = endpoint(relationship, "sourceElementId", "sourceId", "source");
       String targetId = endpoint(relationship, "targetElementId", "targetId", "target");
+      // A view can draw a nested relationship from its visible owner.
+      String viewSourceId = viewEdge.path("sourceElementId").asText("");
+      if (nodeIds.contains(viewSourceId)
+          && targetId.equals(viewEdge.path("targetElementId").asText())) {
+        sourceId = viewSourceId;
+      }
       if (sourceId.isBlank() || targetId.isBlank()) {
         continue;
       }

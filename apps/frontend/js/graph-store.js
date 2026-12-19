@@ -1822,6 +1822,24 @@ export function selectElementIdsForView(graph, view, typeKey) {
   return selected;
 }
 
+export function visibleRelationshipSourceId(graph, relationship, elementIds) {
+  const sourceId = relationship.sourceElementId;
+  if (
+    elementIds.has(sourceId) ||
+    relationshipKindUpper(relationship) !== "TRANSITION" ||
+    relationship.semanticFeature !== "nextState" ||
+    semanticType(graph.elementsById.get(sourceId)) !== "AslChoiceRule"
+  ) {
+    return sourceId;
+  }
+  const ownerId = graph.parentByChild.get(sourceId);
+  // The state overview omits rule nodes. Draw their branches from the owning Choice.
+  return elementIds.has(ownerId) &&
+    semanticType(graph.elementsById.get(ownerId)) === "AslChoiceState"
+    ? ownerId
+    : sourceId;
+}
+
 export function selectRelationshipIdsForView(graph, view, elementIds, typeKey = state.activeType) {
   const hidden = new Set(safeArray(view?.hidden?.relationshipIds));
   if (view?._temporaryIssueView) {
@@ -1879,7 +1897,7 @@ export function selectRelationshipIdsForView(graph, view, elementIds, typeKey = 
       return;
     }
     if (
-      !elementSet.has(relationship.sourceElementId) ||
+      !elementSet.has(visibleRelationshipSourceId(graph, relationship, elementSet)) ||
       !elementSet.has(relationship.targetElementId)
     ) {
       return;
@@ -3170,20 +3188,18 @@ export function syncActiveViewFromVisibleGraph({ rebuildIndexes = true } = {}) {
     if (edge.bundle || String(edge.kind).toUpperCase() === "EDGE_BUNDLE") {
       return;
     }
-    const relationship = state.graph.relationshipsById.get(edge.id) || {
-      id: edge.id,
-      kind: edge.kind,
-      source: edge.sourceId,
-      target: edge.targetId,
-      sourceElementId: edge.sourceId,
-      targetElementId: edge.targetId,
-    };
-    relationship.kind = edge.kind;
-    relationship.source = edge.sourceId;
-    relationship.target = edge.targetId;
-    relationship.sourceElementId = edge.sourceId;
-    relationship.targetElementId = edge.targetId;
-    state.graph.relationshipsById.set(edge.id, relationship);
+    // The projected source is a canvas endpoint. The branch belongs to the rule in the model.
+    if (!edge.projectedChoiceTransition) {
+      const relationship = state.graph.relationshipsById.get(edge.id) || { id: edge.id };
+      Object.assign(relationship, {
+        kind: edge.kind,
+        source: edge.sourceId,
+        target: edge.targetId,
+        sourceElementId: edge.sourceId,
+        targetElementId: edge.targetId,
+      });
+      state.graph.relationshipsById.set(edge.id, relationship);
+    }
 
     const viewEdge = viewEdgesById.get(edge.id) || {
       relationshipId: edge.id,

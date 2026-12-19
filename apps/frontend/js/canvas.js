@@ -2358,7 +2358,7 @@ function resolveEdgeEndpointsForKind(nodeA, nodeB, kind, preferredSourceId, pref
 
 function updateEdgeKind(edgeId, kind, preferredSourceId, preferredTargetId) {
   const edge = state.diagram.connections.find((item) => item.id === edgeId);
-  if (!edge || !kind) {
+  if (!edge || edge.projectedChoiceTransition || !kind) {
     return;
   }
   const drawnFromId = preferredSourceId || state.edgeKindPicker.drawnFromId || edge.sourceId;
@@ -2592,7 +2592,7 @@ function legalKindsForConnection(sourceType, targetType) {
 
 function openG6EdgeKindPicker(edgeId) {
   const edge = connectionsById.get(edgeId);
-  if (!edge || edge.bundle) {
+  if (!edge || edge.bundle || edge.projectedChoiceTransition) {
     return;
   }
   const source = state.nodesById.get(edge.sourceId);
@@ -3747,7 +3747,10 @@ export function addConnection(
   kind = resolved.kind;
 
   const exists = state.diagram.connections.some(
-    (edge) => edge.sourceId === resolvedSource.id && edge.targetId === resolvedTarget.id,
+    (edge) =>
+      !edge.projectedChoiceTransition &&
+      edge.sourceId === resolvedSource.id &&
+      edge.targetId === resolvedTarget.id,
   );
   if (exists) {
     setStatus("Connection already exists between these elements");

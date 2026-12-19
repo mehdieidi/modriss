@@ -36,6 +36,7 @@ import {
   saveCurrentTabGraphState,
   setActiveViewId,
   syncActiveViewFromVisibleGraph,
+  visibleRelationshipSourceId,
 } from "./graph-store.js";
 import { materializeActiveView, viewNeedsAutoLayout } from "./view-materializer.js";
 import { ensureReadableLayout } from "./layout-engine.js";
@@ -456,6 +457,7 @@ function mergePersistedViewIntoBaseModel(view) {
 function serializeViewForPersistence(view) {
   const copy = structuredClone(view);
   delete copy._lazyContent;
+  const visibleIds = new Set(state.diagram.nodes.map((node) => node.id));
   // Derived references are presentation edges too. Keep their endpoints in the view so
   // backend layout sees the same graph as the renderer, without changing semantic XMI.
   copy.edges = (copy.edges || []).flatMap((edge) => {
@@ -464,7 +466,7 @@ function serializeViewForPersistence(view) {
     return [
       {
         ...edge,
-        sourceElementId: relationship.sourceElementId,
+        sourceElementId: visibleRelationshipSourceId(state.graph, relationship, visibleIds),
         targetElementId: relationship.targetElementId,
         label: relationship.kind,
       },

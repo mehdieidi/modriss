@@ -161,6 +161,7 @@ export function captureDeleteElementUndoSnapshot(
   if (
     state.graph?.containmentByParent?.get(node.id)?.size ||
     connections.some((connection) => {
+      if (connection.projectedChoiceTransition) return true;
       const relationship = state.graph?.relationshipsById?.get(connection.id);
       return state.graph?.containmentByParent?.get(semanticObjectId(relationship))?.size;
     })

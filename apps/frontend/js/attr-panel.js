@@ -333,16 +333,18 @@ export function openConnectionPanel(connectionId) {
 
   const source = state.nodesById.get(connection.sourceId);
   const target = state.nodesById.get(connection.targetId);
-  el.attrPanelType.textContent = "Connection";
+  el.attrPanelType.textContent = connection.projectedChoiceTransition
+    ? "Choice transition"
+    : "Connection";
   el.attrPanelTitle.textContent = `${
     source?.label || connection.sourceId
   } → ${target?.label || connection.targetId}`;
   if (el.attrPanelApplyBtn) {
-    el.attrPanelApplyBtn.hidden = false;
+    el.attrPanelApplyBtn.hidden = Boolean(connection.projectedChoiceTransition);
     el.attrPanelApplyBtn.textContent = "✓ Apply Connection";
   }
   if (el.attrPanelDeleteBtn) {
-    el.attrPanelDeleteBtn.hidden = false;
+    el.attrPanelDeleteBtn.hidden = Boolean(connection.projectedChoiceTransition);
     el.attrPanelDeleteBtn.textContent = "🗑 Delete Connection";
   }
 
@@ -2587,7 +2589,7 @@ function readInputValue(input) {
 
 function applyConnectionPanel() {
   const edge = state.connectionsById.get(state.selectedConnectionId);
-  if (!edge) {
+  if (!edge || edge.projectedChoiceTransition) {
     return false;
   }
   const relationship = state.graph?.relationshipsById?.get(edge.id);
@@ -2790,6 +2792,10 @@ export async function deleteSelectedConnection() {
   }
   const connection = state.connectionsById.get(connectionId);
   if (!connection) {
+    return;
+  }
+  if (connection.projectedChoiceTransition) {
+    setStatus("Open the Choice state to edit or remove its rule.");
     return;
   }
   const confirmed = await confirmAction({

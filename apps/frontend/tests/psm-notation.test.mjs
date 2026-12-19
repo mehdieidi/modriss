@@ -7,6 +7,7 @@ globalThis.document = { getElementById: () => null, querySelector: () => null, a
 const { state } = await import("../js/state.js");
 const { initializeModelingRuntimeState, modelingPalette, modelingLegalKinds } = await import("../js/modeling-config-data.js");
 const { installGraphAndViews, serializeGraphAndViewsInto } = await import("../js/graph-store.js");
+const { materializeActiveView } = await import("../js/view-materializer.js");
 const schema = [
   { name: "Application", namespace: "urn:azure", features: [{ name: "name", kind: "attribute", type: "EString" },
     { name: "functions", type: "Function", typeNamespace: "urn:azure", kind: "reference", containment: true, many: true }] },
@@ -66,4 +67,85 @@ test("custom views, groups and icons change presentation while retaining Ecore f
   assert.equal(level.elements[1].icon, "functions");
   assert.equal(level.elements[1].attributes.length, 3);
   assert.deepEqual(level.views[1].palette, ["Function"]);
+});
+
+test("the ASL canvas shows hidden choice rule transitions without changing their model endpoints", () => {
+  const states = ["AslChoiceState", "AslPassState"];
+  const containment = (name, targetType) => ({ name, targetType, containment: true, many: true });
+  const config = {
+    levelOrder: ["psm"],
+    levels: { psm: {
+      rootTemplate: { eClass: "Model", modelLevel: "PSM" },
+      relationshipSemantics: { containmentKind: "CONTAINS", containmentKinds: ["CONTAINS"] },
+      semanticReferenceRules: [...states, "AslChoiceRule"].map((sourceType) => ({
+        sourceType, targetType: "AslPassState", feature: "nextState", kind: "TRANSITION",
+      })),
+      workbench: { defaultViewDefinitionId: "main" },
+      viewDefinitions: [{ id: "main", viewType: "main" }],
+      containers: [{ elementType: "AslDocument", canvas: states }],
+      elements: [
+        { type: "Model", references: [containment("documents", "AslDocument")] },
+        { type: "AslDocument", references: [containment("states", "AslState")] },
+        { type: "AslState" },
+        { type: "AslChoiceState", supertypes: ["AslState"], references: [containment("choices", "AslChoiceRule")] },
+        { type: "AslPassState", supertypes: ["AslState"] },
+        { type: "AslChoiceRule" },
+      ],
+    } },
+  };
+  state.activeType = "psm";
+  state.tabs = { psm: {} };
+  state.modelingConfig.config = config;
+  initializeModelingRuntimeState(config);
+  const root = {
+    id: "root", eClass: "Model",
+    documents: [{ id: "asl", eClass: "AslDocument", states: [
+      {
+        id: "choice", eClass: "AslChoiceState", nextState: "failure",
+        choices: [
+          { id: "success-rule", eClass: "AslChoiceRule", conditionExpression: "SUCCEEDED", nextState: "success" },
+          { id: "retry-rule", eClass: "AslChoiceRule", conditionExpression: "RETRY", nextState: "retry" },
+          { id: "other-rule", eClass: "AslChoiceRule", conditionExpression: "WAIT", nextState: "retry" },
+        ],
+      },
+      { id: "retry", eClass: "AslPassState" },
+      { id: "success", eClass: "AslPassState" },
+      { id: "failure", eClass: "AslPassState" },
+    ] }],
+  };
+  installGraphAndViews("psm", root, "Workflow", { skipClientLayout: true });
+  state.baseModel = root;
+  const focus = {
+    id: "asl-contents", kind: "FOCUS", level: "PSM",
+    scope: { scopeKind: "CONTAINER", rootElementId: "asl" },
+    canvas: states, nodes: [], edges: [],
+  };
+  state.views.byId.set(focus.id, focus);
+  state.views.activeViewId = focus.id;
+
+  const diagram = materializeActiveView();
+  assert.deepEqual(diagram.nodes.map(({ id }) => id).sort(), ["choice", "failure", "retry", "success"]);
+  assert.deepEqual(diagram.connections.filter((edge) => edge.projectedChoiceTransition)
+    .map(({ sourceId, targetId, label }) => [sourceId, targetId, label]).sort(), [
+    ["choice", "retry", "RETRY"], ["choice", "retry", "WAIT"], ["choice", "success", "SUCCEEDED"],
+  ]);
+  const defaultEdge = diagram.connections.find((edge) => edge.targetId === "failure");
+  assert.equal(defaultEdge.sourceId, "choice");
+  assert.equal(defaultEdge.projectedChoiceTransition, undefined);
+
+  const saved = serializeGraphAndViewsInto(structuredClone(root));
+  const choice = saved.documents[0].states.find((element) => element.id === "choice");
+  assert.equal(choice.nextState, "failure");
+  assert.deepEqual(choice.choices.map(({ id, nextState }) => [id, nextState]), [
+    ["success-rule", "success"], ["retry-rule", "retry"], ["other-rule", "retry"],
+  ]);
+  for (const edge of diagram.connections.filter((edge) => edge.projectedChoiceTransition)) {
+    const savedEdge = saved.graph.relationships.find(({ id }) => id === edge.id);
+    assert.equal(savedEdge.sourceElementId, edge.sourceElementId);
+    assert.notEqual(savedEdge.sourceElementId, edge.sourceId);
+  }
+
+  const successEdge = diagram.connections.find((edge) => edge.targetId === "success");
+  focus.hidden = { relationshipIds: [successEdge.id] };
+  assert.equal(materializeActiveView().connections.some((edge) => edge.id === successEdge.id), false);
 });

@@ -234,6 +234,58 @@ class StoredViewLayoutServiceTest {
             .path("graph"));
   }
 
+  /** A presentation edge can use a visible source in place of its nested semantic source. */
+  @Test
+  void routesProjectedSourceWithoutChangingSemanticEdge() throws Exception {
+    PlatformTestFixtures.ServiceStack services = PlatformTestFixtures.createServices(tempDir);
+    PlatformTestFixtures.AuthenticatedContext context =
+        PlatformTestFixtures.registerOwner(
+            services,
+            "projected-layout@example.com",
+            "Projected Layout",
+            "Projected Layout Project");
+    ObjectNode model =
+        (ObjectNode)
+            services
+                .models()
+                .importModel(ModelLevel.CIM, "cim.xmi", PlatformTestFixtures.climateCimXmi(), "xmi")
+                .modelJson()
+                .deepCopy();
+    addView(model);
+    ObjectNode view = (ObjectNode) model.path("views").path(0);
+    ObjectNode sourceNode = (ObjectNode) view.path("nodes").path(0);
+    String sourceId = sourceNode.path("elementId").asText();
+    String targetId = view.path("nodes").path(1).path("elementId").asText();
+    String visibleSource =
+        model.path("graph").path("elements").findValuesAsString("id").stream()
+            .filter(id -> !id.equals(sourceId) && !id.equals(targetId))
+            .findFirst()
+            .orElseThrow();
+    sourceNode.put("elementId", visibleSource);
+    ObjectNode edge = (ObjectNode) view.path("edges").path(0);
+    edge.put("sourceElementId", visibleSource);
+    edge.put("targetElementId", targetId);
+    ModelRecord created =
+        services
+            .models()
+            .create(context.user(), ModelLevel.CIM, context.project().id(), "projected", model);
+
+    var result =
+        new StoredViewLayoutService(services.models(), new LayoutService())
+            .layout(context.user(), ModelLevel.CIM, created.id(), "view-test", true, "LAYERED");
+
+    assertTrue(result.layoutApplied());
+    assertEquals(1, result.edgeCount());
+    assertTrue(result.view().path("edges").path(0).path("sourceAnchor").isObject());
+    assertEquals(
+        created.modelJson().path("graph"),
+        services
+            .models()
+            .get(context.user(), ModelLevel.CIM, created.id())
+            .modelJson()
+            .path("graph"));
+  }
+
   /** Semantic root and nested objects remain layoutable with a partial or absent graph. */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})

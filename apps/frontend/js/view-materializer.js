@@ -6,6 +6,7 @@ import {
   reconcileGraphRelationshipsIfDirty,
   selectElementIdsForView,
   selectRelationshipIdsForView,
+  visibleRelationshipSourceId,
 } from "./graph-store.js";
 import { modelingCanOpenContents } from "./modeling-config-data.js";
 
@@ -50,13 +51,14 @@ function pruneIsolatedGeneratedNodes(graph, view, elementIds, relationshipIds) {
     return elementIds;
   }
   const connected = new Set();
+  const visibleIds = new Set(elementIds);
   const pinned = new Set(safeArray(view?.pinnedElementIds).map(String));
   relationshipIds.forEach((relationshipId) => {
     const relationship = graph.relationshipsById.get(relationshipId);
     if (!relationship) {
       return;
     }
-    connected.add(relationship.sourceElementId);
+    connected.add(visibleRelationshipSourceId(graph, relationship, visibleIds));
     connected.add(relationship.targetElementId);
   });
   return elementIds.filter((elementId) => connected.has(elementId) || pinned.has(elementId));
@@ -94,16 +96,25 @@ function runtimeNode(elementId, viewNode) {
   };
 }
 
-function runtimeEdge(relationship, viewEdge = null) {
+function runtimeEdge(relationship, viewEdge, nodeIds) {
   if (!relationship) {
     return null;
   }
+  const sourceId = visibleRelationshipSourceId(state.graph, relationship, nodeIds);
+  const projectedChoiceTransition = sourceId !== relationship.sourceElementId;
+  const choiceRule = projectedChoiceTransition
+    ? state.graph.elementsById.get(relationship.sourceElementId)
+    : null;
   return {
     ...relationship,
     id: relationship.id,
-    sourceId: relationship.sourceElementId,
+    sourceId,
     targetId: relationship.targetElementId,
     kind: relationship.kind,
+    ...(choiceRule && {
+      projectedChoiceTransition,
+      label: choiceRule.conditionExpression || choiceRule.name,
+    }),
     pinPoints: safeArray(viewEdge?.pinPoints).map((point) => ({ ...point })),
     sourceAnchor: viewEdge?.sourceAnchor ? { ...viewEdge.sourceAnchor } : undefined,
     targetAnchor: viewEdge?.targetAnchor ? { ...viewEdge.targetAnchor } : undefined,
@@ -119,7 +130,11 @@ function materializeViewGraph(view, elementIds, relationshipIds) {
   const nodeIds = new Set(nodes.map((node) => node.id));
   const connections = relationshipIds
     .map((relationshipId) =>
-      runtimeEdge(state.graph.relationshipsById.get(relationshipId), viewEdges.get(relationshipId)),
+      runtimeEdge(
+        state.graph.relationshipsById.get(relationshipId),
+        viewEdges.get(relationshipId),
+        nodeIds,
+      ),
     )
     .filter((connection) => {
       if (!connection?.sourceId || !connection?.targetId) {
