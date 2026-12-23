@@ -35,7 +35,13 @@ class ProjectTestEnvironmentsTest {
                         ProjectTestEnvironments.PROJECT,
                         project)),
                 "NetworkSettings",
-                Map.of("Networks", Map.of(ProjectTestEnvironments.network(project), Map.of())))));
+                Map.of(
+                    "Networks",
+                    Map.of(ProjectTestEnvironments.network(project), Map.of()),
+                    "Ports",
+                    Map.of(
+                        "4566/tcp",
+                        List.of(Map.of("HostIp", "127.0.0.1", "HostPort", "45678")))))));
   }
 
   private ProjectTestEnvironments.Result ok(String output) {
@@ -79,6 +85,7 @@ class ProjectTestEnvironmentsTest {
     try {
       ObjectNode first = environments.ensure("first"), second = environments.ensure("second");
       assertThat(first.path("network").asText()).isNotEqualTo(second.path("network").asText());
+      assertThat(first.path("callbackPort").asInt()).isEqualTo(45678);
       for (String project : Set.of("first", "second")) {
         List<String> run =
             commands.stream()
@@ -96,7 +103,8 @@ class ProjectTestEnvironmentsTest {
                 "--network-alias",
                 "aws-emulator",
                 "FLOCI_STORAGE_MODE=hybrid");
-        assertThat(run).doesNotContain("-p", "--publish", "modriss_default");
+        assertThat(run).contains("--publish", "127.0.0.1::4566");
+        assertThat(run).doesNotContain("modriss_default");
       }
     } finally {
       environments.close();
@@ -210,7 +218,11 @@ class ProjectTestEnvironmentsTest {
             mapper, jdbc, "floci:test", "us-east-1", (args, seconds) -> missing());
     try {
       ObjectNode live =
-          mapper.createObjectNode().put("id", "instance:start").put("status", "RUNNING");
+          mapper
+              .createObjectNode()
+              .put("id", "instance:start")
+              .put("status", "RUNNING")
+              .put("callbackPort", 45678);
       ObjectNode deployment = mapper.createObjectNode();
       assertThat(environments.matches(deployment, live)).isFalse();
       deployment.set("environment", live.deepCopy().put("mode", ProjectTestEnvironments.MODE));

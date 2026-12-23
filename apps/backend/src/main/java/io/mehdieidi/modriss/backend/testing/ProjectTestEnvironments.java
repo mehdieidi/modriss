@@ -30,7 +30,8 @@ import tools.jackson.databind.node.ObjectNode;
 public class ProjectTestEnvironments {
   static final String OWNER = "io.modriss.test-environment";
   static final String PROJECT = "io.modriss.project-id";
-  static final String MODE = "dedicated-floci-v1";
+  static final String MODE = "dedicated-floci-v2";
+  private static final int FLOCI_GATEWAY_PORT = 4566;
   private static final Logger log = LoggerFactory.getLogger(ProjectTestEnvironments.class);
   private static final int MAX_DOCKER_OUTPUT_BYTES = 1_000_000;
   private static final int IMAGE_PULL_TIMEOUT_SECONDS = 600;
@@ -113,7 +114,25 @@ public class ProjectTestEnvironments {
     environment.put("image", value.path("Config").path("Image").asText());
     environment.put(
         "status", value.path("State").path("Running").asBoolean() ? "RUNNING" : "STOPPED");
+    int callbackPort = loopbackPublishedPort(value);
+    if (callbackPort > 0) environment.put("callbackPort", callbackPort);
     return environment;
+  }
+
+  private int loopbackPublishedPort(JsonNode container) {
+    JsonNode bindings =
+        container.path("NetworkSettings").path("Ports").path(FLOCI_GATEWAY_PORT + "/tcp");
+    if (!bindings.isArray()) return 0;
+    for (JsonNode binding : bindings) {
+      if (!"127.0.0.1".equals(binding.path("HostIp").asText())) continue;
+      try {
+        int port = Integer.parseInt(binding.path("HostPort").asText());
+        if (port > 0 && port <= 65535) return port;
+      } catch (NumberFormatException ignored) {
+        // Ignore malformed Docker inspect entries and require a valid loopback binding.
+      }
+    }
+    return 0;
   }
 
   ObjectNode ensure(String projectId) {
@@ -162,6 +181,15 @@ public class ProjectTestEnvironments {
           backup);
       current = inspect(projectId);
     }
+    if (!current.path("status").asText().equals("MISSING")
+        && (!current.path("callbackPort").canConvertToInt()
+            || current.path("callbackPort").asInt() <= 0)) {
+      progress.accept("Adding this project's loopback Floci callback port");
+      if (current.path("status").asText().equals("RUNNING"))
+        checked(List.of("stop", "--time", "30", container(projectId)), 45);
+      checked(List.of("rm", container(projectId)), 30);
+      current = inspect(projectId);
+    }
     if (current.path("status").asText().equals("MISSING")) {
       ensureImageAvailable(progress);
       progress.accept("Preparing this project's private Docker network and storage");
@@ -184,6 +212,8 @@ public class ProjectTestEnvironments {
                   network(projectId),
                   "--network-alias",
                   "aws-emulator",
+                  "--publish",
+                  "127.0.0.1::" + FLOCI_GATEWAY_PORT,
                   "--restart",
                   "unless-stopped",
                   "--cpus=2",
@@ -223,7 +253,14 @@ public class ProjectTestEnvironments {
       // independently verifies the HTTP health payload and account before any action.
       Result health =
           docker.run(List.of("exec", container(projectId), "/usr/local/bin/healthcheck.sh"), 6);
-      if (health.exit() == 0) return inspect(projectId);
+      if (health.exit() == 0) {
+        ObjectNode ready = inspect(projectId);
+        if (!ready.path("callbackPort").canConvertToInt()
+            || ready.path("callbackPort").asInt() <= 0)
+          throw new IllegalStateException(
+              "The project's Floci instance has no loopback callback port.");
+        return ready;
+      }
       try {
         Thread.sleep(1000);
       } catch (InterruptedException ex) {
@@ -292,6 +329,8 @@ public class ProjectTestEnvironments {
     return !deployment.path("imported").asBoolean()
         && MODE.equals(deployment.path("environment").path("mode").asText())
         && environment.path("status").asText().equals("RUNNING")
+        && environment.path("callbackPort").canConvertToInt()
+        && environment.path("callbackPort").asInt() > 0
         && !environment.path("id").asText().isEmpty()
         && environment
             .path("id")

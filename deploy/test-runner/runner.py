@@ -609,7 +609,15 @@ class Worker:
             template = copy.deepcopy(documents[name])
             template = self.package(template, self.local(name).parent, bucket, "sources")
             stack = "modriss-" + self.request["projectId"].replace("-", "")[:20] + "-" + hashlib.sha256(name.encode()).hexdigest()[:10]
-            params = self.request.get("input", {}).get("parameters", {})
+            params = dict(self.request.get("input", {}).get("parameters", {}))
+            if "PaymentWebhookHostPort" in template.get("Parameters", {}):
+                callback_port = self.request.get("environment", {}).get("callbackPort")
+                if type(callback_port) is not int or not 1 <= callback_port <= 65535:
+                    raise ValueError(
+                        "The project's Floci instance has no published loopback callback port. "
+                        "Redeploy after refreshing its test environment."
+                    )
+                params["PaymentWebhookHostPort"] = str(callback_port)
             transforms = template.get("Transform", [])
             if transforms == "AWS::Serverless-2016-10-31" or "AWS::Serverless-2016-10-31" in transforms:
                 from samtranslator.parser.parser import Parser
